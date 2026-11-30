@@ -14,7 +14,7 @@
 # limitations under the License.
 #
 
-FROM grafana/grafana:13.3.1
+FROM grafana/grafana:13.3.2
 COPY ./provisioning/dashboards /etc/grafana/provisioning/dashboards
 COPY ./dashboards /etc/grafana/dashboards
 COPY ./scripts/entrypoint.sh /entrypoint.sh
