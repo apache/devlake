@@ -543,7 +543,26 @@ coverage artifacts are uploaded from a follow-on `ubuntu-latest` job with OIDC.
 
 **Rebase notes:** Keep the `test` job aligned with upstream (container, unit
 tests). Re-apply the `Custom plugins coverage` / artifact upload steps and the
-`upload-coverage` job after upstream workflow changes.
+`upload-coverage` job after upstream workflow changes. Also re-apply the
+`config-ui/**` pull_request path and the `config-ui` vitest job (see the
+following entry).
+
+## ci: config-ui vitest in the unit-test workflow
+
+**Files:**
+- `.github/workflows/test.yml`
+
+**Reason:** `config-ui` has `yarn test` (vitest) but CI only typechecked and
+linted it (`config-ui.yml`). The Go `test` job runs in `lake-builder`, which
+has no Node, so vitest is a sibling `ubuntu-latest` job. `config-ui/**` is on
+the pull_request path filter so UI-only PRs run this workflow.
+
+**Upstream status:** N/A — upstream `test.yml` does not run config-ui tests.
+**Upstream PR:** none — not applicable
+**Owner:** @rsoaresd
+
+**Rebase notes:** Keep this job off the `lake-builder` container. `config-ui.yml`
+stays lint-only; do not duplicate `yarn test` there.
 
 ## config-ui: connection fields for owned plugins
 

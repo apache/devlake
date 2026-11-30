@@ -32,6 +32,7 @@ on:
       - '**/go.sum'
       - '.github/workflows/*.yml'
       - 'test/**'
+      - 'config-ui/**'
   schedule:
     - cron: '0 0 * * *' # run ci every night
 
@@ -127,3 +128,21 @@ jobs:
         flags: unit-tests-python
         directory: backend/python/coverage
         fail_ci_if_error: false
+
+  # Separate from the lake-builder job: that image has no Node, and vitest
+  # does not need libgit2 / Go.
+  config-ui:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v7
+    - name: Set up Node.js
+      uses: actions/setup-node@v6
+      with:
+        node-version: '24'
+        cache: 'yarn'
+        cache-dependency-path: config-ui/yarn.lock
+    - name: Install dependencies
+      run: cd config-ui && yarn install --immutable
+    - name: Unit tests
+      run: cd config-ui && yarn test
