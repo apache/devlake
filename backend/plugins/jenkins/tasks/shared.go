@@ -32,6 +32,11 @@ const (
 	NOT_BUILD = "NOT_BUILD"
 	UNSTABLE  = "UNSTABLE"
 
+	// statuses of a stage returned by the Pipeline Stage View API (wfapi)
+	NOT_EXECUTED         = "NOT_EXECUTED"
+	IN_PROGRESS          = "IN_PROGRESS"
+	PAUSED_PENDING_INPUT = "PAUSED_PENDING_INPUT"
+
 	WORKFLOW_MULTI_BRANCH_PROJECT = "org.jenkinsci.plugins.workflow.multibranch.WorkflowMultiBranchProject"
 	WORKFLOW_JOB                  = "org.jenkinsci.plugins.workflow.job.WorkflowJob"
 )
