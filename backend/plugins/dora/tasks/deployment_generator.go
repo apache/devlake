@@ -108,6 +108,11 @@ func GenerateDeployment(taskCtx plugin.SubTaskContext) errors.Error {
 		}
 	}
 
+	deploymentTasks, err := loadDeploymentTasks(db, data)
+	if err != nil {
+		return err
+	}
+
 	cursor, err := db.Cursor(clauses...)
 	if err != nil {
 		return err
@@ -156,6 +161,12 @@ func GenerateDeployment(taskCtx plugin.SubTaskContext) errors.Error {
 				} else if pipelineExInfo.HasTestingTasks {
 					domainDeployment.Environment = devops.TESTING
 				}
+			}
+			if outcome := deriveDeploymentOutcome(deploymentTasks[pipelineExInfo.Id], domainDeployment.Environment); outcome != nil {
+				domainDeployment.Result = outcome.Result
+				domainDeployment.StartedDate = outcome.StartedDate
+				domainDeployment.FinishedDate = outcome.FinishedDate
+				domainDeployment.DurationSec = outcome.DurationSec
 			}
 			domainDeployment.SubtaskName = DORAGenerateDeployment
 			return []interface{}{domainDeployment}, nil
