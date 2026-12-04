@@ -24,14 +24,33 @@ import { splitPluginsByInitial } from '@/routes/connection/connections';
 // alphabetical: plugins have been appended in the order they were added.
 const byName: Record<string, string> = {
   argocd: 'ArgoCD',
+  azuredevops: 'Azure DevOps',
   clickup: 'ClickUp',
+  datadog: 'Datadog',
+  claudecode: 'Claude Code',
+  cursor: 'Cursor',
+  ghcopilot: 'GitHub Copilot',
+  github: 'GitHub',
+  jira: 'Jira',
+  asana: 'Asana',
+  kiro: 'Kiro',
+  linear: 'Linear',
+  glpi: 'GLPI',
+  incidentio: 'incident.io',
+  grafanairm: 'Grafana IRM',
   opsgenie: 'Opsgenie',
   pagerduty: 'PagerDuty',
-  asana: 'Asana',
-  linear: 'Linear',
+  slack: 'Slack',
+  sonarqube: 'SonarQube',
+  tapd: 'TAPD',
+  rootly: 'Rootly',
+  testmo: 'Testmo',
+  zephyr: 'Zephyr',
   zentao: 'ZenTao',
-  incidentio: 'incident.io',
-  azuredevops: 'Azure DevOps',
+  redmine: 'Redmine',
+  tempo: 'Tempo',
+  youtrack: 'YouTrack',
+  teambition: 'Teambition',
 };
 const nameOf = (plugin: string) => byName[plugin] ?? plugin;
 
@@ -42,8 +61,105 @@ describe('splitPluginsByInitial', () => {
       nameOf,
     );
     // asana and linear follow opsgenie in the list, and used to be filed O-Z.
-    expect(an).toEqual(['argocd', 'clickup', 'asana', 'linear']);
+    expect(an).toEqual(['argocd', 'asana', 'clickup', 'linear']);
     expect(oz).toEqual(['opsgenie', 'pagerduty', 'zentao']);
+  });
+
+  it('sorts each group by displayed name instead of plugin sort order', () => {
+    const [an, oz] = splitPluginsByInitial(
+      [
+        'argocd',
+        'azuredevops',
+        'clickup',
+        'datadog',
+        'claudecode',
+        'cursor',
+        'ghcopilot',
+        'github',
+        'jira',
+        'asana',
+        'kiro',
+        'linear',
+        'glpi',
+        'incidentio',
+        'grafanairm',
+        'opsgenie',
+        'pagerduty',
+        'slack',
+        'sonarqube',
+        'tapd',
+        'rootly',
+        'testmo',
+        'zephyr',
+        'zentao',
+        'redmine',
+        'tempo',
+        'youtrack',
+        'teambition',
+      ],
+      nameOf,
+    );
+
+    expect(an).toEqual([
+      'argocd',
+      'asana',
+      'azuredevops',
+      'claudecode',
+      'clickup',
+      'cursor',
+      'datadog',
+      'github',
+      'ghcopilot',
+      'glpi',
+      'grafanairm',
+      'incidentio',
+      'jira',
+      'kiro',
+      'linear',
+    ]);
+    expect(oz).toEqual([
+      'opsgenie',
+      'pagerduty',
+      'redmine',
+      'rootly',
+      'slack',
+      'sonarqube',
+      'tapd',
+      'teambition',
+      'tempo',
+      'testmo',
+      'youtrack',
+      'zentao',
+      'zephyr',
+    ]);
+  });
+
+  it('does not mutate the input array', () => {
+    const plugins = ['clickup', 'argocd', 'asana', 'pagerduty', 'opsgenie'];
+    const original = [...plugins];
+
+    splitPluginsByInitial(plugins, nameOf);
+
+    expect(plugins).toEqual(original);
+  });
+
+  it('sorts displayed names case-insensitively', () => {
+    const [an] = splitPluginsByInitial(['jira', 'incidentio', 'github'], nameOf);
+
+    expect(an).toEqual(['github', 'incidentio', 'jira']);
+  });
+
+  it('uses the plugin id to break ties between displayed names that differ only by case', () => {
+    const caseVariantNames: Record<string, string> = { b: 'Github', a: 'GitHub' };
+    const [an] = splitPluginsByInitial(['b', 'a'], (plugin) => caseVariantNames[plugin]);
+
+    expect(an).toEqual(['a', 'b']);
+  });
+
+  it('uses the plugin id to break ties between equal displayed names', () => {
+    const [an] = splitPluginsByInitial(['plugin-z', 'plugin-a'], () => 'Equal Name');
+
+    expect(an).toEqual(['plugin-a', 'plugin-z']);
   });
 
   it('keeps every plugin, wherever it sits in the list', () => {

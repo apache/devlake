@@ -29,14 +29,18 @@ import * as S from './styled';
 
 const SORT_START_WITH = ['o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z'];
 
-// Group by the displayed name's first letter. The headings used to be produced
-// by cutting the list at the first plugin id starting with o-z, which only
-// agrees with the headings while `sort` happens to run alphabetically — it
-// stopped doing so as plugins were appended in the order they were added, so
-// Asana, Kiro, Linear and incident.io all showed up under O-Z.
+// Group by the displayed name's first letter, then order each group by the
+// displayed name case-insensitively with the plugin id as a deterministic tie-break.
 export const splitPluginsByInitial = (plugins: string[], nameOf: (plugin: string) => string) => {
   const isOZ = (plugin: string) => SORT_START_WITH.includes((nameOf(plugin)[0] ?? '').toLowerCase());
-  return [plugins.filter((plugin) => !isOZ(plugin)), plugins.filter(isOZ)];
+  const sortedPlugins = [...plugins].sort((a, b) => {
+    const nameComparison = nameOf(a).localeCompare(nameOf(b), 'en', { sensitivity: 'base' });
+    if (nameComparison !== 0) {
+      return nameComparison;
+    }
+    return a < b ? -1 : a > b ? 1 : 0;
+  });
+  return [sortedPlugins.filter((plugin) => !isOZ(plugin)), sortedPlugins.filter(isOZ)];
 };
 
 export const Connections = () => {
@@ -55,11 +59,13 @@ export const Connections = () => {
   const connections = useAppSelector(selectAllConnections);
   const webhooks = useAppSelector(selectWebhooks);
 
-  const filterWebhookPlugins = plugins.filter((p) => p !== 'webhook');
-
   const [firstPlugins, secondPlugins] = useMemo(
-    () => splitPluginsByInitial(filterWebhookPlugins, (plugin) => getPluginConfig(plugin)?.name ?? plugin),
-    [filterWebhookPlugins],
+    () =>
+      splitPluginsByInitial(
+        plugins.filter((p) => p !== 'webhook'),
+        (plugin) => getPluginConfig(plugin)?.name ?? plugin,
+      ),
+    [plugins],
   );
 
   const handleShowListDialog = (plugin: string) => {
