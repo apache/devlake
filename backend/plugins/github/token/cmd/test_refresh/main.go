@@ -147,8 +147,8 @@ func createJWT(appID, pemData string) (string, error) {
 
 	now := time.Now().Unix()
 	token := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
-		"iat": now,
-		"exp": now + (10 * 60), // 10 minutes
+		"iat": now - 60,
+		"exp": now + (9 * 60),
 		"iss": appID,
 	})
 
