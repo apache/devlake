@@ -122,11 +122,7 @@ func ConvertStages(taskCtx plugin.SubTaskContext) (err errors.Error) {
 				Default: devops.RESULT_DEFAULT,
 			}, body.Result)
 
-			jenkinsTaskStatus := devops.GetStatus(&devops.StatusRule{
-				Done:       []string{SUCCESS},
-				InProgress: []string{},
-				Default:    devops.STATUS_OTHER,
-			}, body.Status)
+			jenkinsTaskStatus := convertStageStatus(body.Status)
 
 			var jenkinsTaskFinishedDate *time.Time
 			results := make([]interface{}, 0)
@@ -169,4 +165,15 @@ func ConvertStages(taskCtx plugin.SubTaskContext) (err errors.Error) {
 	}
 
 	return convertor.Execute()
+}
+
+// convertStageStatus maps the status of a stage reported by the Pipeline
+// Stage View API (wfapi) to a domain status. Every terminal stage status,
+// not only SUCCESS, means the stage has finished.
+func convertStageStatus(status string) string {
+	return devops.GetStatus(&devops.StatusRule{
+		Done:       []string{SUCCESS, FAILED, ABORTED, UNSTABLE, NOT_EXECUTED},
+		InProgress: []string{IN_PROGRESS, PAUSED_PENDING_INPUT},
+		Default:    devops.STATUS_OTHER,
+	}, status)
 }
