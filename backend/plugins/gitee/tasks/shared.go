@@ -52,8 +52,15 @@ type GiteeInput struct {
 	Iid   int
 }
 
+// GetTotalPagesFromResponse reads the page count of a paged list response.
+// Gitee API v5 sends it in the total_page header (next to total_count).
+// Endpoints without paging headers, such as pulls/{number}/commits, return 0
+// so only the first page is fetched.
 func GetTotalPagesFromResponse(res *http.Response, args *api.ApiCollectorArgs) (int, errors.Error) {
-	total := res.Header.Get("X-Total-Pages")
+	total := res.Header.Get("total_page")
+	if total == "" {
+		total = res.Header.Get("X-Total-Pages")
+	}
 	if total == "" {
 		return 0, nil
 	}
