@@ -691,13 +691,13 @@ typing-extensions = ">=4.16.0"
 
 [[package]]
 name = "pydevd-pycharm"
-version = "263.8311.32"
+version = "263.8311.121"
 description = "PyCharm Debugger (used in PyCharm and PyDev)"
 optional = false
 python-versions = "*"
 groups = ["main"]
 files = [
-    {file = "pydevd_pycharm-263.8311.32.tar.gz", hash = "sha256:5d03bd6b24ca1f9b21a6f0f7d42f3b00e2e6952ab2397a015af5281c250e23d4"},
+    {file = "pydevd_pycharm-263.8311.121.tar.gz", hash = "sha256:5ec789b8ee9507687198e6be4631e88125b54ac852edc6ed17f843d2c20175c9"},
 ]
 
 [[package]]
