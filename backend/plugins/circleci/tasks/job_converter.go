@@ -56,44 +56,8 @@ func ConvertJobs(taskCtx plugin.SubTaskContext) errors.Error {
 		InputRowType:       reflect.TypeOf(models.CircleciJob{}),
 		Input:              cursor,
 		Convert: func(inputRow interface{}) ([]interface{}, errors.Error) {
-			userTool := inputRow.(*models.CircleciJob)
-			createdAt := time.Now()
-			if userTool.CreatedDate != nil {
-				createdAt = userTool.CreatedDate.ToTime()
-			}
-			task := &devops.CICDTask{
-				DomainEntity: domainlayer.DomainEntity{
-					Id: getJobIdGen().Generate(data.Options.ConnectionId, userTool.WorkflowId, userTool.Id),
-				},
-				CicdScopeId: getProjectIdGen().Generate(data.Options.ConnectionId, data.Project.Id),
-				Name:        userTool.Name,
-				PipelineId:  getWorkflowIdGen().Generate(data.Options.ConnectionId, userTool.WorkflowId),
-				TaskDatesInfo: devops.TaskDatesInfo{
-					CreatedDate:  createdAt,
-					QueuedDate:   userTool.QueuedAt.ToNullableTime(),
-					StartedDate:  userTool.StartedAt.ToNullableTime(),
-					FinishedDate: userTool.StoppedAt.ToNullableTime(),
-				},
-				DurationSec: float64(userTool.Duration),
-				// reference: https://circleci.com/docs/api/v2/index.html#operation/getJobDetails
-				Status: devops.GetStatus(&devops.StatusRule{
-					Done:    []string{"canceled", "failed", "failing", "success", "not_run", "error", "infrastructure_fail", "timedout", "terminated-unknown"}, // on_hold,blocked
-					Default: devops.STATUS_OTHER,
-				}, userTool.Status),
-				OriginalStatus: userTool.Status,
-				Result: devops.GetResult(&devops.ResultRule{
-					Success: []string{"success"},
-					Failure: []string{"failed", "failing", "error"}, // not_run,canceled
-					Default: devops.RESULT_DEFAULT,
-				}, userTool.Status),
-				Type:        data.RegexEnricher.ReturnNameIfMatched(devops.DEPLOYMENT, userTool.Name),
-				Environment: data.RegexEnricher.ReturnNameIfOmittedOrMatched(devops.PRODUCTION, userTool.Name),
-			}
-			if task.DurationSec == 0 {
-				task.DurationSec = userTool.DurationSec
-			}
 			return []interface{}{
-				task,
+				convertJob(inputRow.(*models.CircleciJob), data),
 			}, nil
 		},
 	})
@@ -103,4 +67,46 @@ func ConvertJobs(taskCtx plugin.SubTaskContext) errors.Error {
 	}
 
 	return converter.Execute()
+}
+
+// convertJob maps a tool-layer job to a domain cicd_task. The cicd_scope_id is
+// generated from the project slug, the same key ConvertProjects and the
+// blueprint use for the cicd_scopes row and project_mapping.
+func convertJob(job *models.CircleciJob, data *CircleciTaskData) *devops.CICDTask {
+	createdAt := time.Now()
+	if job.CreatedDate != nil {
+		createdAt = job.CreatedDate.ToTime()
+	}
+	task := &devops.CICDTask{
+		DomainEntity: domainlayer.DomainEntity{
+			Id: getJobIdGen().Generate(data.Options.ConnectionId, job.WorkflowId, job.Id),
+		},
+		CicdScopeId: getProjectIdGen().Generate(data.Options.ConnectionId, job.ProjectSlug),
+		Name:        job.Name,
+		PipelineId:  getWorkflowIdGen().Generate(data.Options.ConnectionId, job.WorkflowId),
+		TaskDatesInfo: devops.TaskDatesInfo{
+			CreatedDate:  createdAt,
+			QueuedDate:   job.QueuedAt.ToNullableTime(),
+			StartedDate:  job.StartedAt.ToNullableTime(),
+			FinishedDate: job.StoppedAt.ToNullableTime(),
+		},
+		DurationSec: float64(job.Duration),
+		// reference: https://circleci.com/docs/api/v2/index.html#operation/getJobDetails
+		Status: devops.GetStatus(&devops.StatusRule{
+			Done:    []string{"canceled", "failed", "failing", "success", "not_run", "error", "infrastructure_fail", "timedout", "terminated-unknown"}, // on_hold,blocked
+			Default: devops.STATUS_OTHER,
+		}, job.Status),
+		OriginalStatus: job.Status,
+		Result: devops.GetResult(&devops.ResultRule{
+			Success: []string{"success"},
+			Failure: []string{"failed", "failing", "error"}, // not_run,canceled
+			Default: devops.RESULT_DEFAULT,
+		}, job.Status),
+		Type:        data.RegexEnricher.ReturnNameIfMatched(devops.DEPLOYMENT, job.Name),
+		Environment: data.RegexEnricher.ReturnNameIfOmittedOrMatched(devops.PRODUCTION, job.Name),
+	}
+	if task.DurationSec == 0 {
+		task.DurationSec = job.DurationSec
+	}
+	return task
 }
