@@ -79,7 +79,8 @@ func ConvertBuilds(taskCtx plugin.SubTaskContext) errors.Error {
 			build := inputRow.(*JoinedBuild)
 			duration := 0.0
 
-			if build.FinishTime != nil {
+			// A build canceled while still queued finishes without ever starting.
+			if build.FinishTime != nil && build.StartTime != nil {
 				duration = float64(build.FinishTime.Sub(*build.StartTime).Milliseconds() / 1e3)
 			}
 
