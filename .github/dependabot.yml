@@ -215,7 +215,7 @@ updates:
 
   # ----------------------------------------------------- Docker Compose ---
   #
-  # The separate Compose updater recognises four of the six non-release
+  # The separate Compose updater recognises three of the five non-release
   # Compose files. The two docker-compose-dev-*.yml names are not matched by
   # its current filename regexp and therefore remain a documented manual gap.
   # Jira, Jenkins and Bitbucket are compatibility fixtures rather than runtime
@@ -224,7 +224,6 @@ updates:
     directories:
       - /
       - /.devcontainer
-      - /devops/deployment/temporal
       - /backend/test/e2e/remote
     schedule:
       interval: weekly
