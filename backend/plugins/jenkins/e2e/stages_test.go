@@ -26,6 +26,7 @@ import (
 	"github.com/apache/devlake/plugins/jenkins/impl"
 	"github.com/apache/devlake/plugins/jenkins/models"
 	"github.com/apache/devlake/plugins/jenkins/tasks"
+	"github.com/stretchr/testify/require"
 )
 
 func TestJenkinsStagesDataFlow(t *testing.T) {
@@ -69,6 +70,19 @@ func TestJenkinsStagesDataFlow(t *testing.T) {
 			"type",
 		),
 	)
+	// Build names are only unique within one Jenkins server, so another
+	// connection can hold stages of a build with the same name. They must not
+	// be converted into tasks of the build of connection 1.
+	require.NoError(t, dataflowTester.Dal.CreateOrUpdate(&models.JenkinsStage{
+		ConnectionId:    2,
+		ID:              "99",
+		BuildName:       "Test-jenkins-dir/test-jenkins-sub-dir/test-sub-sub-dir/devlake#12",
+		Name:            "gitlabAutoSync",
+		Status:          "FAILED",
+		StartTimeMillis: 1581076468986,
+		DurationMillis:  1000,
+	}))
+
 	// verify env when production regex is omitted
 	dataflowTester.FlushTabler(&devops.CICDTask{})
 	dataflowTester.Subtask(tasks.ConvertStagesMeta, taskData)
