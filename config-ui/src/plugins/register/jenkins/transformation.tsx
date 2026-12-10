@@ -101,7 +101,7 @@ const renderCollapseItems = ({
               }
             />
             <i style={{ color: 'var(--devlake-color-error-alt)' }}>*</i>
-            <HelpTooltip content="Jenkins Builds: https://www.jenkins.io/doc/pipeline/steps/pipeline-build-step/" />
+            <HelpTooltip content="If one of its stages matches, the result and dates of the Deployment are taken from the matching stages instead of the build. Jenkins Builds: https://www.jenkins.io/doc/pipeline/steps/pipeline-build-step/" />
           </div>
           <div style={{ margin: '8px 0', paddingLeft: 28 }}>
             <span>If the name also matches</span>
@@ -118,7 +118,7 @@ const renderCollapseItems = ({
               }
             />
             <span>, this Deployment is a ‘Production Deployment’</span>
-            <HelpTooltip content="If you leave this field empty, all DevLake Deployments will be tagged as in the Production environment. " />
+            <HelpTooltip content="If you leave this field empty, all DevLake Deployments will be tagged as in the Production environment. A Deployment detected by its stages only counts as successful if the latest attempt of every stage matching both patterns succeeded (every stage matching the deployment pattern if this field is empty), so use this field to exclude non-production stages." />
           </div>
         </>
       ),
