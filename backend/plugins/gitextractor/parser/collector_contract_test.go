@@ -653,3 +653,60 @@ func TestCollectorCommitLineChanges(t *testing.T) {
 	assert.Equal(t, 2, deletions[0].LineNoOld)
 	assert.Equal(t, repo.C1, deletions[0].PrevCommit)
 }
+
+// TestCollectorInvalidUTF8 checks that identities, ref names and paths that are
+// not valid UTF-8, which git allows, are stored with the invalid bytes replaced
+// instead of failing the whole collection in the database.
+func TestCollectorInvalidUTF8(t *testing.T) {
+	f := newGitFixtureAt(t, t.TempDir())
+	f.git("init", "-q", "--bare", "-b", "main")
+
+	// The objects are written through stdin so the raw bytes reach git
+	// unchanged on every platform.
+	blob := f.gitInput([]byte("line\n"), "hash-object", "-w", "--stdin")
+	tree := f.gitInput([]byte("100644 blob "+blob+"\tbad\x8bname.txt\n"), "mktree")
+	sha := f.gitInput([]byte("tree "+tree+"\n"+
+		"author Jane\x8b Doe <jane@example.com\x8b> 1704067200 +0000\n"+
+		"committer DevLake\xff Test <test\xc3@devlake.apache.org> 1704067200 +0000\n"+
+		"\ncommit with invalid UTF-8 in author email\n"),
+		"hash-object", "-t", "commit", "-w", "--stdin")
+	f.git("update-ref", "refs/heads/main", sha)
+	// Loose refs cannot hold these names on every file system, packed refs can.
+	require.NoError(t, os.WriteFile(filepath.Join(f.dir, "packed-refs"), []byte(
+		sha+" refs/heads/bad\x8bbranch\n"+
+			sha+" refs/tags/v1\x8b\n"), 0o644))
+
+	store := &recordStore{}
+	collector := newTestCollector(t, f.dir, "test-repo", store)
+	ctx := newCollectorContext(t, defaultOptions("test-repo"), nil)
+	require.NoError(t, collector.CollectAll(ctx))
+
+	require.Len(t, store.commits, 1)
+	commit := store.commits[0]
+	assert.Equal(t, sha, commit.Sha)
+	assert.Equal(t, "Jane\uFFFD Doe", commit.AuthorName)
+	assert.Equal(t, "jane@example.com\uFFFD", commit.AuthorEmail)
+	assert.Equal(t, "jane@example.com\uFFFD", commit.AuthorId)
+	assert.Equal(t, "DevLake\uFFFD Test", commit.CommitterName)
+	assert.Equal(t, "test\uFFFD@devlake.apache.org", commit.CommitterEmail)
+	assert.Equal(t, "test\uFFFD@devlake.apache.org", commit.CommitterId)
+
+	refs := refsByName(store.refs)
+	require.Len(t, refs, 3)
+	require.Contains(t, refs, "bad\uFFFDbranch")
+	assert.Equal(t, "test-repo:bad\uFFFDbranch", refs["bad\uFFFDbranch"].Id)
+	require.Contains(t, refs, "refs/tags/v1\uFFFD")
+	assert.Equal(t, "test-repo:refs/tags/v1\uFFFD", refs["refs/tags/v1\uFFFD"].Id)
+	assert.True(t, refs["main"].IsDefault)
+
+	require.NotEmpty(t, store.snapshots)
+	for _, snapshot := range store.snapshots {
+		assert.Equal(t, "bad\uFFFDname.txt", snapshot.FilePath)
+	}
+	require.NotEmpty(t, store.lineChanges)
+	for _, change := range store.lineChanges {
+		assert.Equal(t, "bad\uFFFDname.txt", change.NewFilePath)
+		assert.Equal(t, "bad\uFFFDname.txt", change.OldFilePath)
+		assert.Equal(t, sha+":bad\uFFFDname.txt:-1:1", change.Id)
+	}
+}

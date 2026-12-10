@@ -18,6 +18,7 @@ limitations under the License.
 package parser
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -106,6 +107,20 @@ func (f *gitFixture) gitAt(when time.Time, args ...string) string {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = f.dir
 	cmd.Env = f.env(when)
+	output, err := cmd.CombinedOutput()
+	require.NoError(f.t, err, "git %v in %s: %s", args, f.dir, output)
+	return strings.TrimSpace(string(output))
+}
+
+// gitInput runs git with input on stdin. Raw bytes are passed through stdin
+// because command line arguments and environment variables are not byte-exact
+// on every platform.
+func (f *gitFixture) gitInput(input []byte, args ...string) string {
+	f.t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = f.dir
+	cmd.Env = f.env(time.Time{})
+	cmd.Stdin = bytes.NewReader(input)
 	output, err := cmd.CombinedOutput()
 	require.NoError(f.t, err, "git %v in %s: %s", args, f.dir, output)
 	return strings.TrimSpace(string(output))
