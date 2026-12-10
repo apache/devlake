@@ -27,6 +27,7 @@ import (
 	"github.com/apache/devlake/plugins/github/impl"
 	"github.com/apache/devlake/plugins/github/models"
 	"github.com/apache/devlake/plugins/github/tasks"
+	"github.com/stretchr/testify/require"
 )
 
 func TestPrDataFlow(t *testing.T) {
@@ -156,6 +157,14 @@ func TestPrDataFlow(t *testing.T) {
 			"_raw_data_remark",
 		},
 	)
+
+	// A pull request with the same id under another connection must not lend
+	// its labels to the pull request of connection 1.
+	require.NoError(t, dataflowTester.Dal.CreateOrUpdate(&models.GithubPrLabel{
+		ConnectionId: 2,
+		PullId:       203756736,
+		LabelName:    "other-connection",
+	}))
 
 	// verify label conversion
 	dataflowTester.FlushTabler(&code.PullRequestLabel{})

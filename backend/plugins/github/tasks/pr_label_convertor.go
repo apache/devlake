@@ -63,7 +63,8 @@ func ConvertPullRequestLabels(taskCtx plugin.SubTaskContext) errors.Error {
 		Input: func(stateManager *api.SubtaskStateManager) (dal.Rows, errors.Error) {
 			clauses := []dal.Clause{
 				dal.From(&models.GithubPrLabel{}),
-				dal.Join(`left join _tool_github_pull_requests on _tool_github_pull_requests.github_id = _tool_github_pull_request_labels.pull_id`),
+				dal.Join(`left join _tool_github_pull_requests on _tool_github_pull_requests.github_id = _tool_github_pull_request_labels.pull_id
+					and _tool_github_pull_requests.connection_id = _tool_github_pull_request_labels.connection_id`),
 				dal.Where("_tool_github_pull_requests.repo_id = ? and _tool_github_pull_requests.connection_id = ?", repoId, data.Options.ConnectionId),
 				dal.Orderby("pull_id ASC"),
 			}

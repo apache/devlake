@@ -25,6 +25,7 @@ import (
 	"github.com/apache/devlake/plugins/github/impl"
 	"github.com/apache/devlake/plugins/github/models"
 	"github.com/apache/devlake/plugins/github/tasks"
+	"github.com/stretchr/testify/require"
 )
 
 func TestIssueDataFlow(t *testing.T) {
@@ -170,6 +171,15 @@ func TestIssueDataFlow(t *testing.T) {
 			"_raw_data_remark",
 		},
 	)
+
+	// The same issue id can exist under another connection (the repo added
+	// twice, or a second GitHub Enterprise server). Its labels must not be
+	// converted onto the issue of connection 1.
+	require.NoError(t, dataflowTester.Dal.CreateOrUpdate(&models.GithubIssueLabel{
+		ConnectionId: 2,
+		IssueId:      346842831,
+		LabelName:    "other-connection",
+	}))
 
 	// verify issue labels conversion
 	dataflowTester.FlushTabler(&ticket.IssueLabel{})
