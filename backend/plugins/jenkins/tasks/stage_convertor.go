@@ -83,7 +83,9 @@ func ConvertStages(taskCtx plugin.SubTaskContext) (err errors.Error) {
 			tjs.pause_duration_millis, tjs.type, tjb.result,
 			tjb.triggered_by, tjb.building`),
 		dal.From("_tool_jenkins_stages tjs"),
-		dal.Join("left join _tool_jenkins_builds tjb on tjs.build_name = tjb.full_name"),
+		dal.Join(`left join _tool_jenkins_builds tjb
+				on tjs.build_name = tjb.full_name
+				and tjs.connection_id = tjb.connection_id`),
 	}
 
 	if data.Options.Class == WORKFLOW_MULTI_BRANCH_PROJECT {
