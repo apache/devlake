@@ -20,6 +20,7 @@ package e2e
 import (
 	"os"
 	"testing"
+	"time"
 
 	"github.com/apache/devlake/core/dal"
 	"github.com/apache/devlake/core/models/domainlayer/code"
@@ -27,6 +28,7 @@ import (
 	"github.com/apache/devlake/plugins/github/impl"
 	"github.com/apache/devlake/plugins/github/models"
 	"github.com/apache/devlake/plugins/github/tasks"
+	"github.com/stretchr/testify/require"
 )
 
 func TestPrReviewDataFlow(t *testing.T) {
@@ -85,6 +87,26 @@ func TestPrReviewDataFlow(t *testing.T) {
 		},
 	)
 
+	// Reviews and reviewers of a pull request with the same id under another
+	// connection must not be converted onto the pull request of connection 1.
+	otherConnectionSubmitAt := time.Date(2023, 3, 1, 8, 0, 0, 0, time.UTC)
+	require.NoError(t, dataflowTester.Dal.CreateOrUpdate(&models.GithubPrReview{
+		ConnectionId:   2,
+		GithubId:       999000001,
+		PullRequestId:  308859272,
+		Body:           "other connection review",
+		AuthorUsername: "other-connection",
+		AuthorUserId:   999000002,
+		GithubSubmitAt: &otherConnectionSubmitAt,
+		State:          "APPROVED",
+	}))
+	require.NoError(t, dataflowTester.Dal.CreateOrUpdate(&models.GithubReviewer{
+		ConnectionId:  2,
+		ReviewerId:    999000002,
+		PullRequestId: 325179595,
+		Username:      "other-connection",
+	}))
+
 	dataflowTester.FlushTabler(&code.PullRequestComment{})
 	dataflowTester.Subtask(tasks.ConvertPullRequestReviewsMeta, taskData)
 	dataflowTester.VerifyTable(
@@ -101,6 +123,18 @@ func TestPrReviewDataFlow(t *testing.T) {
 			"status",
 		},
 	)
+
+	dataflowTester.FlushTabler(&code.PullRequestReviewer{})
+	dataflowTester.Subtask(tasks.ConvertReviewsMeta, taskData)
+	reviewerCount, err := dataflowTester.Dal.Count(dal.From(&code.PullRequestReviewer{}))
+	require.NoError(t, err)
+	require.NotZero(t, reviewerCount)
+	leakedReviewerCount, err := dataflowTester.Dal.Count(
+		dal.From(&code.PullRequestReviewer{}),
+		dal.Where("reviewer_id = ?", "github:GithubAccount:1:999000002"),
+	)
+	require.NoError(t, err)
+	require.Zero(t, leakedReviewerCount)
 }
 
 func TestPrReviewDataFlowWithBotFiltering(t *testing.T) {

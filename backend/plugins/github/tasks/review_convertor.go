@@ -66,7 +66,8 @@ func ConvertReviews(taskCtx plugin.SubTaskContext) errors.Error {
 			clauses := []dal.Clause{
 				dal.From(&models.GithubReviewer{}),
 				dal.Join("left join _tool_github_pull_requests " +
-					"on _tool_github_pull_requests.github_id = _tool_github_reviewers.pull_request_id"),
+					"on _tool_github_pull_requests.github_id = _tool_github_reviewers.pull_request_id " +
+					"and _tool_github_pull_requests.connection_id = _tool_github_reviewers.connection_id"),
 				dal.Where("repo_id = ? and _tool_github_pull_requests.connection_id = ?", repoId, data.Options.ConnectionId),
 			}
 			if stateManager.IsIncremental() {
