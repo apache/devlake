@@ -93,7 +93,7 @@ make lint             # Run golangci-lint
 
 ### Running Locally
 ```bash
-docker-compose -f docker-compose-dev.yml up mysql grafana  # Start deps
+docker compose -f docker-compose-dev-mysql.yml up -d mysql grafana  # Start deps (or docker-compose-dev-postgresql.yml with postgres)
 make dev                                                     # Run server on :8080
 cd config-ui && yarn && yarn start                          # UI on :4000
 ```
