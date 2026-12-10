@@ -105,6 +105,23 @@ func (c *CollectorStateManager) GetUntil() *time.Time {
 	return c.until
 }
 
+// GetLatestSuccessEnd returns when the latest successful collection finished, that is when its state was
+// saved by Close, or nil when no successful collection was recorded. Every raw record that collection wrote
+// was created before this time, so records of the same scope created after it were written by an attempt that
+// did not finish.
+func (c *CollectorStateManager) GetLatestSuccessEnd() *time.Time {
+	if c.state.LatestSuccessStart == nil || c.state.UpdatedAt.IsZero() {
+		return nil
+	}
+	// Close sets LatestSuccessStart before it saves the state, so a state saved earlier than it was not
+	// saved by Close and tells nothing about the end of the collection.
+	if c.state.UpdatedAt.Before(*c.state.LatestSuccessStart) {
+		return nil
+	}
+	end := c.state.UpdatedAt
+	return &end
+}
+
 func (c *CollectorStateManager) Close() errors.Error {
 	// update timeAfter in the database only for fullsync mode
 	if !c.isIncremental {

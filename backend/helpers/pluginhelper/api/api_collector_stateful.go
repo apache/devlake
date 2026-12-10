@@ -23,6 +23,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/apache/devlake/core/dal"
 	"github.com/apache/devlake/core/errors"
 	"github.com/apache/devlake/core/plugin"
 )
@@ -36,6 +37,7 @@ type StatefulApiCollector struct {
 	// *ApiCollector
 	// *GraphqlCollector
 	nestedCollectors []plugin.SubTask
+	rawDataSubTask   *RawDataSubTask
 }
 
 // NewStatefulApiCollector create a new StatefulApiCollector
@@ -52,6 +54,7 @@ func NewStatefulApiCollector(args RawDataSubTaskArgs) (*StatefulApiCollector, er
 	return &StatefulApiCollector{
 		RawDataSubTaskArgs:    args,
 		CollectorStateManager: *stateManager,
+		rawDataSubTask:        rawDataSubTask,
 	}, nil
 }
 
@@ -93,6 +96,10 @@ func (m *StatefulApiCollector) InitGraphQLCollector(args GraphqlCollectorArgs) e
 
 // Execute all nested collectors and save the state if all collectors succeed
 func (m *StatefulApiCollector) Execute() errors.Error {
+	err := m.discardUnfinishedAttempts()
+	if err != nil {
+		return err
+	}
 	for _, subtask := range m.nestedCollectors {
 		err := subtask.Execute()
 		if err != nil {
@@ -101,6 +108,46 @@ func (m *StatefulApiCollector) Execute() errors.Error {
 	}
 
 	return m.CollectorStateManager.Close()
+}
+
+// discardUnfinishedAttempts deletes the raw records of this scope that were written after the latest successful
+// collection finished. Only an attempt that failed, was cancelled or was killed before it saved the state can
+// have written them.
+//
+// The state is not saved when an attempt fails, so the next attempt collects the same time range again. In
+// incremental mode the nested collectors append to the raw table instead of replacing its content, so without
+// this cleanup every failed attempt leaves a copy of the records it collected behind. The range to collect grows
+// with every failure while the copies pile up, and the extractors have to process all of them, which makes the
+// next failure more likely.
+//
+// The records of a failed attempt are kept until the next attempt starts, so they can still be inspected.
+func (m *StatefulApiCollector) discardUnfinishedAttempts() errors.Error {
+	latestSuccessEnd := m.CollectorStateManager.GetLatestSuccessEnd()
+	if latestSuccessEnd == nil {
+		return nil
+	}
+	table, params := m.rawDataSubTask.GetTable(), m.rawDataSubTask.GetParams()
+	db := m.Ctx.GetDal()
+	if !db.HasTable(table) {
+		return nil
+	}
+	clauses := []dal.Clause{dal.From(table), dal.Where("params = ? AND created_at > ?", params, *latestSuccessEnd)}
+	count, err := db.Count(clauses...)
+	if err != nil {
+		return errors.Default.Wrap(err, "error counting raw data left by unfinished collections")
+	}
+	if count == 0 {
+		return nil
+	}
+	m.Ctx.GetLogger().Info(
+		"deleting %d records of %s that unfinished collections wrote after the latest successful collection ended at %v",
+		count, table, *latestSuccessEnd,
+	)
+	err = db.Delete(&RawData{}, clauses...)
+	if err != nil {
+		return errors.Default.Wrap(err, "error deleting raw data left by unfinished collections")
+	}
+	return nil
 }
 
 // NewStatefulApiCollectorForFinalizableEntity aims to add timeFilter/diffSync support for
