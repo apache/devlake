@@ -26,6 +26,7 @@ import (
 	"github.com/apache/devlake/plugins/azuredevops_go/impl"
 	"github.com/apache/devlake/plugins/azuredevops_go/models"
 	"github.com/apache/devlake/plugins/azuredevops_go/tasks"
+	"github.com/stretchr/testify/require"
 )
 
 func TestAzuredevopsPRDataFlow(t *testing.T) {
@@ -67,6 +68,14 @@ func TestAzuredevopsPRDataFlow(t *testing.T) {
 		CSVRelPath:  "./snapshot_tables/pull_requests.csv",
 		IgnoreTypes: []interface{}{common.NoPKModel{}},
 	})
+
+	// A pull request with the same id on another connection must not lend its
+	// labels to the pull request of connection 1.
+	require.NoError(t, dataflowTester.Dal.CreateOrUpdate(&models.AzuredevopsPrLabel{
+		ConnectionId:  2,
+		PullRequestId: 1,
+		LabelName:     "other-connection",
+	}))
 
 	// verify conversion
 	dataflowTester.FlushTabler(&code.PullRequestLabel{})
