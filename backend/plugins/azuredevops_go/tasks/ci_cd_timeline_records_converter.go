@@ -53,7 +53,9 @@ func ConvertApiTimelineRecords(taskCtx plugin.SubTaskContext) errors.Error {
 		dal.From(&models.AzuredevopsTimelineRecord{}),
 		dal.Join(`left join _tool_azuredevops_go_builds
 			on _tool_azuredevops_go_builds.azuredevops_id =
-			_tool_azuredevops_go_timeline_records.build_id`),
+			_tool_azuredevops_go_timeline_records.build_id
+			and _tool_azuredevops_go_builds.connection_id =
+			_tool_azuredevops_go_timeline_records.connection_id`),
 		dal.Where("_tool_azuredevops_go_builds.repository_id = ? and _tool_azuredevops_go_builds.connection_id = ?", data.Options.RepositoryId,
 			data.Options.ConnectionId),
 	}
