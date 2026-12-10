@@ -132,6 +132,11 @@ func GenerateDeploymentCommits(taskCtx plugin.SubTaskContext) errors.Error {
 			return errors.Default.Wrap(err, "error deleting previous cicd_deployment_commits")
 		}
 	}
+	deploymentTasks, err := loadDeploymentTasks(db, data)
+	if err != nil {
+		return err
+	}
+
 	cursor, err := db.Cursor(clauses...)
 	if err != nil {
 		return err
@@ -201,6 +206,12 @@ func GenerateDeploymentCommits(taskCtx plugin.SubTaskContext) errors.Error {
 				} else if pipelineCommit.HasTestingTasks {
 					domainDeployCommit.Environment = devops.TESTING
 				}
+			}
+			if outcome := deriveDeploymentOutcome(deploymentTasks[pipelineCommit.PipelineId], domainDeployCommit.Environment); outcome != nil {
+				domainDeployCommit.Result = outcome.Result
+				domainDeployCommit.StartedDate = outcome.StartedDate
+				domainDeployCommit.FinishedDate = outcome.FinishedDate
+				domainDeployCommit.DurationSec = outcome.DurationSec
 			}
 			domainDeployCommit.SubtaskName = DORAGenerateDeploymentCommits
 			return []interface{}{domainDeployCommit}, nil
