@@ -1,0 +1,2 @@
+id,name,result,status,original_status,original_result,type,duration_sec,queued_duration_sec,environment,created_date,queued_date,started_date,finished_date,cicd_scope_id
+azuredevops_go:AzuredevopsBuild:1:19,label_regex_test_pro,FAILURE,DONE,completed,canceled,,0,,,2023-02-25T06:22:21.224+00:00,2023-02-25T06:22:21.224+00:00,,2023-02-25T06:22:30.224+00:00,azuredevops_go:AzuredevopsRepo:1:0d50ba13-f9ad-49b0-9b21-d29eda50ca33
