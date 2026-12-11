@@ -20,7 +20,11 @@ package e2e
 import (
 	"testing"
 
+	"github.com/apache/devlake/core/dal"
+	"github.com/apache/devlake/core/models/common"
+	"github.com/apache/devlake/core/models/domainlayer"
 	"github.com/apache/devlake/core/models/domainlayer/devops"
+	"github.com/apache/devlake/core/plugin"
 	"github.com/apache/devlake/helpers/e2ehelper"
 	"github.com/apache/devlake/helpers/pluginhelper/api"
 	"github.com/apache/devlake/plugins/azuredevops_go/impl"
@@ -88,7 +92,28 @@ func TestAzuredevopsTimelineDataFlow(t *testing.T) {
 	}))
 
 	dataflowTester.FlushTabler(&devops.CICDTask{})
+	// The converter is responsible for deleting the rows it wrote on an earlier
+	// run, so that rows produced by an older (buggy) version do not linger.
+	// The stale row carries the raw data origin of the timeline records, which
+	// is the one the converter has to filter on.
+	staleTaskId := "azuredevops:AzureDevopsTimelineRecord:stale"
+	require.NoError(t, dataflowTester.Dal.CreateOrUpdate(&devops.CICDTask{
+		DomainEntity: domainlayer.DomainEntity{
+			Id: staleTaskId,
+			NoPKModel: common.NoPKModel{
+				RawDataOrigin: common.RawDataOrigin{
+					RawDataTable:  "_raw_" + tasks.RawTimelineRecordTable,
+					RawDataParams: plugin.MarshalScopeParams(taskData.Options.GetParams()),
+				},
+			},
+		},
+		Name: "stale task",
+	}))
 	dataflowTester.Subtask(tasks.ConvertApiTimelineRecordsMeta, taskData)
+
+	staleRows, err := dataflowTester.Dal.Count(dal.From(&devops.CICDTask{}), dal.Where("id = ?", staleTaskId))
+	require.NoError(t, err)
+	require.Zero(t, staleRows, "stale cicd_tasks of a previous run were not deleted")
 
 	// Omit the datetime columns to avoid test failures caused by the varying precision
 	// in MySQL’s datetime(3) and PostgreSQL’s 'timestamp with time zone'.
