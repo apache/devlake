@@ -19,6 +19,7 @@ package e2e
 
 import (
 	"testing"
+	"time"
 
 	"github.com/apache/devlake/core/models/domainlayer/code"
 	"github.com/apache/devlake/helpers/e2ehelper"
@@ -93,11 +94,12 @@ func TestPrCommitDataFlow(t *testing.T) {
 	// Commits of a pull request with the same id under another connection must
 	// not be converted onto the pull request of connection 1.
 	require.NoError(t, dataflowTester.Dal.CreateOrUpdate(&models.GithubPrCommit{
-		ConnectionId:      2,
-		PullRequestId:     502102437,
-		CommitSha:         "0c2c0d5a8a4b2e4c9d0a7f61b6f1f3b9c5d7e8f0",
-		CommitAuthorName:  "Other Connection",
-		CommitAuthorEmail: "other.connection@example.com",
+		ConnectionId:       2,
+		PullRequestId:      502102437,
+		CommitSha:          "0c2c0d5a8a4b2e4c9d0a7f61b6f1f3b9c5d7e8f0",
+		CommitAuthorName:   "Other Connection",
+		CommitAuthorEmail:  "other.connection@example.com",
+		CommitAuthoredDate: time.Date(2023, 3, 1, 8, 0, 0, 0, time.UTC),
 	}))
 
 	// verify extraction
