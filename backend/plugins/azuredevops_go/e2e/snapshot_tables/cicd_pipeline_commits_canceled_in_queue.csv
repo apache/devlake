@@ -1,0 +1,2 @@
+pipeline_id,commit_sha,commit_msg,branch,repo_id,repo_url
+azuredevops_go:AzuredevopsBuild:1:19,40c59264e73fc5e1a6cab192f1622d26b7bd5c2a,,refs/heads/main,0d50ba13-f9ad-49b0-9b21-d29eda50ca33,https://dev.azure.com/devlake/project-1/_git/first-repo
