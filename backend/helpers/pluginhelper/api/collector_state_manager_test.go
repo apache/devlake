@@ -158,3 +158,44 @@ func newMockBasicRes(state *models.CollectorLatestState) *mockcontext.BasicRes {
 		mockDal.On("Update", mock.Anything, mock.Anything).Return(nil).Once()
 	})
 }
+
+func TestCollectorStateManagerGetLatestSuccessEnd(t *testing.T) {
+	start := errors.Must1(time.Parse(time.RFC3339, "2026-01-01T00:00:00Z"))
+	end := start.Add(time.Hour)
+	for _, tc := range []struct {
+		name     string
+		state    models.CollectorLatestState
+		expected *time.Time
+	}{
+		{
+			name:     "no previous collection",
+			state:    models.CollectorLatestState{},
+			expected: nil,
+		},
+		{
+			name:     "state saved without a successful collection",
+			state:    models.CollectorLatestState{UpdatedAt: end},
+			expected: nil,
+		},
+		{
+			name:     "successful collection",
+			state:    models.CollectorLatestState{LatestSuccessStart: &start, UpdatedAt: end},
+			expected: &end,
+		},
+		{
+			name:     "successful collection without update time",
+			state:    models.CollectorLatestState{LatestSuccessStart: &start},
+			expected: nil,
+		},
+		{
+			name:     "state saved before the collection it records started",
+			state:    models.CollectorLatestState{LatestSuccessStart: &end, UpdatedAt: start},
+			expected: nil,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stateManager := &CollectorStateManager{state: &tc.state}
+			assert.Equal(t, tc.expected, stateManager.GetLatestSuccessEnd())
+		})
+	}
+}

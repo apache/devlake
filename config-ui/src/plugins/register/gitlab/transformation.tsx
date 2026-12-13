@@ -157,7 +157,7 @@ const renderCollapseItems = ({
               }
             />
             <i style={{ color: 'var(--devlake-color-error-alt)' }}>*</i>
-            <HelpTooltip content="GitLab Pipelines: https://docs.gitlab.com/ee/ci/pipelines/" />
+            <HelpTooltip content="If one of its jobs matches, the result and dates of the Deployment are taken from the matching jobs instead of the pipeline. GitLab Pipelines: https://docs.gitlab.com/ee/ci/pipelines/" />
           </div>
           <div style={{ margin: '8px 0', paddingLeft: 28 }}>
             <span>If the name also matches</span>
@@ -173,7 +173,7 @@ const renderCollapseItems = ({
               }
             />
             <span>, this deployment is a ‘Production Deployment’</span>
-            <HelpTooltip content="If you leave this field empty, all Deployments will be tagged as in the Production environment. " />
+            <HelpTooltip content="If you leave this field empty, all Deployments will be tagged as in the Production environment. A Deployment detected by its jobs only counts as successful if the latest attempt of every job matching both patterns succeeded (every job matching the deployment pattern if this field is empty), so use this field to exclude non-production jobs." />
           </div>
         </>
       ),
