@@ -52,7 +52,7 @@ type JoinedBuild struct {
 
 func ConvertBuilds(taskCtx plugin.SubTaskContext) errors.Error {
 	db := taskCtx.GetDal()
-	rawDataSubTaskArgs, data := CreateRawDataSubTaskArgs(taskCtx, RawPullRequestTable)
+	rawDataSubTaskArgs, data := CreateRawDataSubTaskArgs(taskCtx, RawBuildTable)
 	clauses := []dal.Clause{
 		dal.Select("_tool_azuredevops_go_builds.*, _tool_azuredevops_go_repos.url"),
 		dal.From(&models.AzuredevopsBuild{}),
