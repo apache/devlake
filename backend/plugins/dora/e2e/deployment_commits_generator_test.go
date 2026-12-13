@@ -28,34 +28,47 @@ import (
 )
 
 func TestGenerateDeploymentCommitsDataFlow(t *testing.T) {
-	var plugin impl.Dora
-	dataflowTester := e2ehelper.NewDataFlowTester(t, "dora", plugin)
+	scopeId := "cicd1"
+	for _, tt := range []struct {
+		name    string
+		scopeId *string
+	}{
+		{name: "project"},
+		{name: "scope", scopeId: &scopeId},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var plugin impl.Dora
+			dataflowTester := e2ehelper.NewDataFlowTester(t, "dora", plugin)
 
-	taskData := &tasks.DoraTaskData{
-		Options: &tasks.DoraOptions{
-			ProjectName: "project1",
-		},
+			taskData := &tasks.DoraTaskData{
+				Options: &tasks.DoraOptions{
+					ProjectName: "project1",
+					ScopeId:     tt.scopeId,
+				},
+			}
+			// import raw data table
+			dataflowTester.ImportCsvIntoTabler("./deployment_generator/project_mapping.csv", &crossdomain.ProjectMapping{})
+			dataflowTester.ImportCsvIntoTabler("./deployment_generator/cicd_pipeline_commits.csv", &devops.CiCDPipelineCommit{})
+			dataflowTester.ImportCsvIntoTabler("./deployment_generator/cicd_pipelines.csv", &devops.CICDPipeline{})
+			dataflowTester.ImportCsvIntoTabler("./deployment_generator/cicd_tasks.csv", &devops.CICDTask{})
+
+			// verify converter
+			dataflowTester.FlushTabler(&devops.CicdDeploymentCommit{})
+			dataflowTester.Subtask(tasks.DeploymentCommitsGeneratorMeta, taskData)
+			dataflowTester.VerifyTableWithOptions(&devops.CicdDeploymentCommit{}, e2ehelper.TableOptions{
+				CSVRelPath: "./deployment_generator/cicd_deployment_commits.csv",
+				TargetFields: []string{
+					"id",
+					"cicd_scope_id",
+					"cicd_deployment_id",
+					"result",
+					"repo_url",
+					"environment",
+					"started_date",
+					"finished_date",
+					"duration_sec",
+				},
+			})
+		})
 	}
-	// import raw data table
-	dataflowTester.ImportCsvIntoTabler("./deployment_generator/project_mapping.csv", &crossdomain.ProjectMapping{})
-	dataflowTester.ImportCsvIntoTabler("./deployment_generator/cicd_pipeline_commits.csv", &devops.CiCDPipelineCommit{})
-	dataflowTester.ImportCsvIntoTabler("./deployment_generator/cicd_pipelines.csv", &devops.CICDPipeline{})
-	dataflowTester.ImportCsvIntoTabler("./deployment_generator/cicd_tasks.csv", &devops.CICDTask{})
-
-	// verify converter
-	dataflowTester.FlushTabler(&devops.CicdDeploymentCommit{})
-	dataflowTester.Subtask(tasks.DeploymentCommitsGeneratorMeta, taskData)
-	dataflowTester.VerifyTableWithOptions(&devops.CicdDeploymentCommit{}, e2ehelper.TableOptions{
-		CSVRelPath: "./deployment_generator/cicd_deployment_commits.csv",
-		TargetFields: []string{
-			"id",
-			"cicd_scope_id",
-			"cicd_deployment_id",
-			"result",
-			"repo_url",
-			"environment",
-			"started_date",
-			"finished_date",
-		},
-	})
 }
