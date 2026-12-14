@@ -1,0 +1,4 @@
+connection_id,commit_sha,pull_request_id,commit_author_name,commit_author_email,commit_authored_date,_raw_data_params,_raw_data_table,_raw_data_id,_raw_data_remark
+1,1111111111111111111111111111111111111111,3001,alice,alice@example.com,2023-03-01T08:30:00.000+00:00,"{""ConnectionId"":1,""Repo"":""demo"",""Owner"":""devlake-test""}",_raw_gitee_api_pull_request_commits,1,
+1,2222222222222222222222222222222222222222,3002,bob,bob@example.com,2023-03-02T08:30:00.000+00:00,"{""ConnectionId"":1,""Repo"":""demo"",""Owner"":""devlake-test""}",_raw_gitee_api_pull_request_commits,2,
+2,9999999999999999999999999999999999999999,3001,carol,carol@example.com,2023-03-05T08:30:00.000+00:00,"{""ConnectionId"":2,""Repo"":""demo"",""Owner"":""devlake-test""}",_raw_gitee_api_pull_request_commits,3,

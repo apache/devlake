@@ -46,7 +46,8 @@ func ConvertIssueComments(taskCtx plugin.SubTaskContext) errors.Error {
 	cursor, err := db.Cursor(
 		dal.From(&models.GiteeIssueComment{}),
 		dal.Join("left join _tool_gitee_issues "+
-			"on _tool_gitee_issues.gitee_id = _tool_gitee_issue_comments.issue_id"),
+			"on _tool_gitee_issues.gitee_id = _tool_gitee_issue_comments.issue_id "+
+			"and _tool_gitee_issues.connection_id = _tool_gitee_issue_comments.connection_id"),
 		dal.Where("repo_id = ? and _tool_gitee_issues.connection_id = ?", repoId, data.Options.ConnectionId),
 	)
 	if err != nil {
