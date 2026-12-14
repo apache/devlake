@@ -20,7 +20,16 @@ Grafana dashboards for analyzing GitHub Copilot usage and its correlation with d
 
 ## Dashboards
 
-### 1. GitHub Copilot Adoption Dashboard (`GithubCopilotAdoption.json`)
+The same four dashboards exist for PostgreSQL in `grafana/dashboards/postgresql/`.
+
+| File | UID | Title |
+|------|-----|-------|
+| `github-copilot-adoption.json` | `copilot_adoption` | GitHub Copilot Adoption |
+| `github-copilot-adoption-by-team.json` | `github-copilot-adoption-by-team` | GitHub Copilot Adoption by Team |
+| `github-copilot-adoption-by-team-and-user.json` | `github-copilot-adoption-by-team-and-user` | GitHub Copilot Adoption by Team and User |
+| `github-copilot-dora-correlation.json` | `copilot_impact` | GitHub Copilot + DORA Correlation |
+
+### 1. GitHub Copilot Adoption (`github-copilot-adoption.json`)
 
 **UID**: `copilot_adoption`
 
@@ -31,7 +40,11 @@ Tracks GitHub Copilot usage metrics across your organization:
 - Acceptance rates for code suggestions
 - Chat and PR summary feature usage
 
-### 2. GitHub Copilot Impact Dashboard (`GithubCopilotImpact.json`)
+### 2. Adoption by Team / by Team and User
+
+`github-copilot-adoption-by-team.json` and `github-copilot-adoption-by-team-and-user.json` break usage down by GitHub team, using `_tool_copilot_user_daily_metrics` joined to `_tool_copilot_user_teams` (from the `user-teams-1-day` report).
+
+### 3. GitHub Copilot + DORA Correlation (`github-copilot-dora-correlation.json`)
 
 **UID**: `copilot_impact`
 
@@ -82,13 +95,14 @@ These dashboards require:
 
 ### Variables
 
-Both dashboards use these template variables:
+All four dashboards use these template variables:
 
 | Variable | Description |
 |----------|-------------|
 | `connection_id` | DevLake GitHub Copilot connection |
 | `scope_id` | Enterprise/Organization scope |
-| `project` | DevLake project filter |
+
+The DORA correlation dashboard also has `project` (DevLake project filter) and `dora_report`.
 
 ### Optional: Rollout Milestone
 
@@ -102,7 +116,7 @@ The dashboard works fully without these settings—correlation analysis doesn't 
 
 ## Data Model
 
-The Impact Dashboard joins GitHub Copilot metrics with DORA data:
+The DORA correlation dashboard joins GitHub Copilot metrics with DORA data:
 
 ```sql
 -- Weekly aggregation pattern
@@ -111,7 +125,9 @@ _copilot_adoption → _adoption_weekly (by week_start)
 ```
 
 Key tables used:
-- `_tool_copilot_org_metrics` - Daily GitHub Copilot usage
+- `_tool_copilot_enterprise_daily_metrics` - Daily GitHub Copilot usage (organization and enterprise reports)
+- `_tool_copilot_org_daily_metrics` - Legacy fallback for data collected from the retired metrics API
+- `_tool_copilot_seats` - Seat counts for the adoption percentage
 - `project_pr_metrics` - PR cycle time, review time
 - `cicd_deployment_commits` - Deployment frequency, CFR
 - `issues` (type='INCIDENT') - MTTR calculation

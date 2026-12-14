@@ -66,12 +66,19 @@ func ExtractApiPullRequestCommits(taskCtx plugin.SubTaskContext) errors.Error {
 				return nil, err
 			}
 
+			// An author whose email is not linked to a Bitbucket user comes
+			// back as a plain person with only name and emailAddress.
+			authorName := apiPullRequestCommit.Author.DisplayName
+			if authorName == "" {
+				authorName = apiPullRequestCommit.Author.Name
+			}
+
 			bitbucketPullRequestCommit := &models.BitbucketServerPrCommit{
 				ConnectionId:       data.Options.ConnectionId,
 				RepoId:             repoId,
 				PullRequestId:      pull.BitbucketId,
 				CommitSha:          apiPullRequestCommit.BitbucketId,
-				CommitAuthorName:   apiPullRequestCommit.Author.DisplayName,
+				CommitAuthorName:   authorName,
 				CommitAuthorEmail:  apiPullRequestCommit.Author.EmailAddress,
 				CommitAuthoredDate: time.UnixMilli(apiPullRequestCommit.AuthorTimestamp),
 			}

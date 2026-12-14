@@ -19,6 +19,7 @@ package e2e
 
 import (
 	"testing"
+	"time"
 
 	"github.com/apache/devlake/core/models/common"
 	"github.com/apache/devlake/core/models/domainlayer/code"
@@ -26,6 +27,7 @@ import (
 	"github.com/apache/devlake/plugins/azuredevops_go/impl"
 	"github.com/apache/devlake/plugins/azuredevops_go/models"
 	"github.com/apache/devlake/plugins/azuredevops_go/tasks"
+	"github.com/stretchr/testify/require"
 )
 
 func TestAzuredevopsRrCommitDataFlow(t *testing.T) {
@@ -78,6 +80,19 @@ func TestAzuredevopsRrCommitDataFlow(t *testing.T) {
 		CSVRelPath:  "./snapshot_tables/_tool_azuredevops_go_pull_request_commits.csv",
 		IgnoreTypes: []interface{}{common.Model{}},
 	})
+
+	// Pull request ids are only unique within an Azure DevOps organization, so
+	// another connection can hold a pull request with the same id. Its commits
+	// must not end up on the pull request of connection 1.
+	otherConnectionAuthorDate := time.Date(2023, 3, 1, 8, 0, 0, 0, time.UTC)
+	require.NoError(t, dataflowTester.Dal.CreateOrUpdate(&models.AzuredevopsPrCommit{
+		ConnectionId:  2,
+		PullRequestId: 1,
+		CommitSha:     "0c2c0d5a8a4b2e4c9d0a7f61b6f1f3b9c5d7e8f0",
+		AuthorDate:    &otherConnectionAuthorDate,
+		AuthorName:    "Other Connection",
+		AuthorEmail:   "other.connection@merico.dev",
+	}))
 
 	// verify conversion
 	dataflowTester.FlushTabler(&code.PullRequestCommit{})
