@@ -52,7 +52,7 @@ func ConvertDeployBuildsToDeployments(taskCtx plugin.SubTaskContext) errors.Erro
 	cursor, err := db.Cursor(
 		dal.Select("db.*, p.name as project_plan_name, p.project_name"),
 		dal.From("_tool_bamboo_deploy_builds AS db"),
-		dal.Join("LEFT JOIN _tool_bamboo_plans as p ON db.plan_key = p.plan_key"),
+		dal.Join("LEFT JOIN _tool_bamboo_plans as p ON db.connection_id = p.connection_id AND db.plan_key = p.plan_key"),
 		dal.Where("db.connection_id = ? and db.plan_key = ?", data.Options.ConnectionId, data.Options.PlanKey),
 	)
 	if err != nil {
