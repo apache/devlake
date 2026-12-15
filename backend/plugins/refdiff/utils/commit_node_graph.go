@@ -105,6 +105,12 @@ func (cng *CommitNodeGraph) CalculateLostSha(source_sha string, target_sha strin
 	return lostSha, len(oldGroup), len(newGroup)
 }
 
+// Has reports whether the commit is in the graph
+func (cng *CommitNodeGraph) Has(sha string) bool {
+	_, ok := cng.node[sha]
+	return ok
+}
+
 func (cng *CommitNodeGraph) Size() int {
 	return len(cng.node)
 }

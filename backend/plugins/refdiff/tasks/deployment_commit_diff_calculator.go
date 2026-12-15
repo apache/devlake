@@ -98,6 +98,14 @@ func CalculateDeploymentCommitsDiff(taskCtx plugin.SubTaskContext) errors.Error 
 			return errors.Convert(ctx.Err())
 		default:
 		}
+		// the deployed commit may not be cloned yet, e.g. a deployment that finished after
+		// gitextractor ran. Calculating now would store a diff of just this commit and mark
+		// it finished, so leave the pair for a later run that has the commit.
+		if !graph.Has(pair.CommitSha) {
+			logger.Info("skip deployment commit %s: commit %s is not collected yet", pair.Id, pair.CommitSha)
+			taskCtx.IncProgress(1)
+			continue
+		}
 		lostSha, oldCount, newCount := graph.CalculateLostSha(pair.PrevCommitSha, pair.CommitSha)
 		for i, sha := range lostSha {
 			commitsDiff := &code.CommitsDiff{
