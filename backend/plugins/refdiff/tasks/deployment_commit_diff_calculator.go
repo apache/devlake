@@ -48,7 +48,17 @@ func CalculateDeploymentCommitsDiff(taskCtx plugin.SubTaskContext) errors.Error 
 		return nil
 	}
 
-	// step 1. select all deployment commits that need to be calculated
+	// step 1. select all deployment commits that need to be calculated.
+	// A deployment can be collected before its commits are cloned. Calculating then would
+	// store a wrong diff and mark it finished, so such pairs wait for a later run.
+	collected := func(commitSha string) string {
+		return `EXISTS (
+			SELECT 1
+			FROM repo_commits rc
+			JOIN project_mapping rpm ON (rpm.table = 'repos' AND rpm.row_id = rc.repo_id)
+			WHERE rpm.project_name = pm.project_name AND rc.commit_sha = ` + commitSha + `
+		)`
+	}
 	pairs := make([]*deploymentCommitPair, 0)
 	err := db.All(
 		&pairs,
@@ -66,6 +76,8 @@ func CalculateDeploymentCommitsDiff(taskCtx plugin.SubTaskContext) errors.Error 
 				FROM _tool_refdiff_finished_commits_diffs fcd
 				WHERE fcd.new_commit_sha = dc.commit_sha AND fcd.old_commit_sha = COALESCE(p.commit_sha, '')
 			)
+			AND `+collected("dc.commit_sha")+`
+			AND (COALESCE(p.commit_sha, '') = '' OR `+collected("p.commit_sha")+`)
 			`,
 			data.Options.ProjectName,
 		),
@@ -97,14 +109,6 @@ func CalculateDeploymentCommitsDiff(taskCtx plugin.SubTaskContext) errors.Error 
 		case <-ctx.Done():
 			return errors.Convert(ctx.Err())
 		default:
-		}
-		// the deployed commit may not be cloned yet, e.g. a deployment that finished after
-		// gitextractor ran. Calculating now would store a diff of just this commit and mark
-		// it finished, so leave the pair for a later run that has the commit.
-		if !graph.Has(pair.CommitSha) {
-			logger.Info("skip deployment commit %s: commit %s is not collected yet", pair.Id, pair.CommitSha)
-			taskCtx.IncProgress(1)
-			continue
 		}
 		lostSha, oldCount, newCount := graph.CalculateLostSha(pair.PrevCommitSha, pair.CommitSha)
 		for i, sha := range lostSha {

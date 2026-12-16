@@ -31,8 +31,8 @@ import (
 
 // A deployment can be collected before the deployed commit is cloned, e.g. a CI
 // run or a webhook deployment that finishes after gitextractor cloned the repo.
-// Its diff must not be marked finished until the commit is in the commit graph,
-// otherwise the next runs never calculate it.
+// Its diffs must not be marked finished until both commits are cloned,
+// otherwise the next runs never calculate them.
 func TestDeploymentCommitDiffUncollectedCommit(t *testing.T) {
 	var plugin impl.RefDiff
 	dataflowTester := e2ehelper.NewDataFlowTester(t, "refdiff", plugin)
@@ -48,7 +48,8 @@ func TestDeploymentCommitDiffUncollectedCommit(t *testing.T) {
 	dataflowTester.FlushTabler(&code.CommitsDiff{})
 	dataflowTester.FlushTabler(&models.FinishedCommitsDiff{})
 
-	// the second deployment's commit_sha4 has not been cloned yet
+	// commit_sha4 has not been cloned yet: it is deployed by the second deployment
+	// and is the previous commit of the third one, a rollback to commit_sha2
 	dataflowTester.ImportCsvIntoTabler("./deployment_commit_diff_uncollected/repo_commits_before_clone.csv", &code.RepoCommit{})
 	dataflowTester.ImportCsvIntoTabler("./deployment_commit_diff_uncollected/commit_parents_before_clone.csv", &code.CommitParent{})
 	dataflowTester.Subtask(tasks.CalculateDeploymentCommitsDiffMeta, taskData)
@@ -59,7 +60,7 @@ func TestDeploymentCommitDiffUncollectedCommit(t *testing.T) {
 		CSVRelPath: "./deployment_commit_diff_uncollected/_tool_refdiff_finished_commits_diffs_before_clone.csv",
 	})
 
-	// the next run has the commit and calculates the pending diff
+	// the next run has the commit and calculates the pending diffs
 	dataflowTester.ImportCsvIntoTabler("./deployment_commit_diff_uncollected/repo_commits_after_clone.csv", &code.RepoCommit{})
 	dataflowTester.ImportCsvIntoTabler("./deployment_commit_diff_uncollected/commit_parents_after_clone.csv", &code.CommitParent{})
 	dataflowTester.Subtask(tasks.CalculateDeploymentCommitsDiffMeta, taskData)
