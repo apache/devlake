@@ -40,6 +40,7 @@ import (
 	"github.com/apache/devlake/core/context"
 	"github.com/apache/devlake/core/errors"
 	"github.com/apache/devlake/core/log"
+	"github.com/apache/devlake/core/telemetry"
 	"github.com/apache/devlake/core/utils"
 )
 
@@ -372,7 +373,7 @@ func (apiClient *ApiClient) Do(
 		}
 	}
 	apiClient.logDebug("[api-client] %v %v", method, *uri)
-	res, err = errors.Convert01(apiClient.client.Do(req))
+	res, err = errors.Convert01(telemetry.DoHTTP(req, apiClient.client.Do))
 	if err != nil {
 		apiClient.logError(err, "[api-client] failed to request %s with error", req.URL.String())
 		return nil, err

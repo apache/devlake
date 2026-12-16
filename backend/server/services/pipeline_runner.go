@@ -25,6 +25,7 @@ import (
 	"github.com/apache/devlake/core/log"
 	"github.com/apache/devlake/core/models"
 	"github.com/apache/devlake/core/runner"
+	"github.com/apache/devlake/core/telemetry"
 	"github.com/apache/devlake/impls/logruslog"
 	"time"
 )
@@ -34,12 +35,12 @@ type pipelineRunner struct {
 	pipeline *models.Pipeline
 }
 
-func (p *pipelineRunner) runPipelineStandalone() errors.Error {
+func (p *pipelineRunner) runPipelineStandalone(ctx context.Context) errors.Error {
 	return runner.RunPipeline(
 		basicRes.ReplaceLogger(p.logger),
 		p.pipeline.ID,
 		func(taskIds []uint64) errors.Error {
-			return RunTasksStandalone(p.logger, taskIds)
+			return RunTasksStandalone(ctx, p.logger, taskIds)
 		},
 	)
 }
@@ -72,8 +73,13 @@ func runPipeline(pipelineId uint64) errors.Error {
 		logger:   GetPipelineLogger(ppl),
 		pipeline: ppl,
 	}
+	ctx, endTelemetry := telemetry.StartPipeline(context.Background(), ppl.ID, ppl.BlueprintId)
+	finalStatus := models.TASK_FAILED
+	var runErr errors.Error
+	defer func() { endTelemetry(finalStatus, runErr) }()
 	// run
-	err = pipelineRun.runPipelineStandalone()
+	err = pipelineRun.runPipelineStandalone(ctx)
+	runErr = err
 	isCancelled := errors.Is(err, context.Canceled)
 	if err != nil {
 		err = errors.Default.Wrap(err, fmt.Sprintf("Error running pipeline %d.", pipelineId))
@@ -97,6 +103,7 @@ func runPipeline(pipelineId uint64) errors.Error {
 		globalPipelineLog.Error(err, "compute pipeline status failed")
 		return err
 	}
+	finalStatus = dbPipeline.Status
 	err = db.Update(dbPipeline)
 	if err != nil {
 		globalPipelineLog.Error(err, "update pipeline state failed")

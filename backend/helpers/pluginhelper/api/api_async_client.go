@@ -29,6 +29,7 @@ import (
 	"github.com/apache/devlake/core/errors"
 	"github.com/apache/devlake/core/log"
 	plugin "github.com/apache/devlake/core/plugin"
+	"github.com/apache/devlake/core/telemetry"
 	"github.com/apache/devlake/core/utils"
 )
 
@@ -196,6 +197,11 @@ func (apiClient *ApiAsyncClient) DoAsync(
 			// check whether we still have retry times and not error from handler and canceled error
 			if retry < apiClient.maxRetry && err != context.Canceled {
 				apiClient.logger.Warn(err, "retry #%d calling %s", retry, path)
+				statusCode := 0
+				if res != nil {
+					statusCode = res.StatusCode
+				}
+				telemetry.RecordAPIRetry(apiClient.WorkerScheduler.ctx, statusCode, err)
 				retry++
 				apiClient.NextTick(func() errors.Error {
 					apiClient.SubmitBlocking(request)
