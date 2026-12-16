@@ -144,6 +144,20 @@ func RunTask(
 		return dbe
 	}
 
+	// a scope that is in several blueprints must not be processed by two
+	// pipelines at the same time: wait for the other task to finish
+	lockKey, err := taskScopeLockKey(task)
+	if err != nil {
+		return err
+	}
+	if lockKey != "" {
+		release, lockErr := acquireTaskScopeLock(ctx, db, logger, task, lockKey)
+		if lockErr != nil {
+			return lockErr
+		}
+		defer release()
+	}
+
 	err = RunPluginTask(
 		ctx,
 		basicRes.ReplaceLogger(logger),
