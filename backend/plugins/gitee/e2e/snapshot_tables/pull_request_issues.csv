@@ -1,0 +1,2 @@
+pull_request_id,issue_id,pull_request_key,issue_key,_raw_data_params,_raw_data_table,_raw_data_id,_raw_data_remark
+gitee:GiteePullRequest:1:3001,gitee:GiteeIssue:1:1001,1,1001,"{""ConnectionId"":1,""Repo"":""demo"",""Owner"":""devlake-test""}",_raw_gitee_api_pull_requests,1,
