@@ -49,7 +49,9 @@ func ConvertIssueRepoCommits(taskCtx plugin.SubTaskContext) errors.Error {
 	}
 	var commitRepoUrlRegexps []*regexp.Regexp
 	var repoPatterns []string
+	var commitShaPattern string
 	if sc := data.Options.ScopeConfig; sc != nil {
+		commitShaPattern = sc.RemotelinkCommitShaPattern
 		for _, s := range sc.RemotelinkRepoPattern {
 			pattern, e := regexp.Compile(s.Regex)
 			if e != nil {
@@ -68,8 +70,12 @@ func ConvertIssueRepoCommits(taskCtx plugin.SubTaskContext) errors.Error {
 		ToolTable:         "_tool_jira_issue_commits",
 		DomainModel:       &crossdomain.IssueRepoCommit{},
 		DomainIssueColumn: "issue_id",
-		// the repo url patterns shape every row, so changing them must reconvert everything
-		SubtaskConfig: map[string]any{"remotelinkRepoPattern": repoPatterns},
+		// The repo url patterns shape every row, and the remote link extractor derives the commit rows
+		// from both patterns without touching the issue row, so changing either must reconvert everything.
+		SubtaskConfig: map[string]any{
+			"remotelinkCommitShaPattern": commitShaPattern,
+			"remotelinkRepoPattern":      repoPatterns,
+		},
 		Convert: func(issueCommit *models.JiraIssueCommit) ([]any, errors.Error) {
 			item := &crossdomain.IssueRepoCommit{
 				IssueId:   issueIdGenerator.Generate(connectionId, issueCommit.IssueId),

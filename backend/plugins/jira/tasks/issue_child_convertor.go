@@ -52,12 +52,14 @@ type issueChildConverterArgs[T any] struct {
 
 // convertIssueChildren runs a StatefulDataConverter over the child rows of the board's issues.
 //
-// The unit of change is the issue: the extractors rewrite an issue's tool row (and with it its
-// labels, relationships, sprints, ...) whenever the issue was collected again, and Jira bumps an
-// issue's `updated` when one of its worklogs, comments or remote links changes, which makes the
-// collectors fetch them again. So in incremental mode only the children of issues whose tool row
-// was written since the last successful run are converted. In full-sync mode every child row of
-// the board is converted. In both modes the old domain rows of those issues are deleted first.
+// The unit of change is the issue. In incremental mode an issue is converted again when its tool
+// row or one of its child rows in ToolTable was written since the last successful run: the issue
+// extractor rewrites the issue row together with its labels, relationships, sprints, ..., while
+// worklogs, comments and remote links are written by their own extractors, possibly in a later
+// run. Looking at both keeps the converter correct whichever subtasks a run includes. Then all
+// child rows of a changed issue are converted, not only the new ones. In full-sync mode every
+// child row of the board is converted. In both modes the old domain rows of those issues are
+// deleted first, so children removed in Jira disappear from the domain layer too.
 func convertIssueChildren[T any](args issueChildConverterArgs[T]) errors.Error {
 	db := args.SubtaskCtx.GetDal()
 	connectionId := args.Data.Options.ConnectionId
@@ -81,7 +83,7 @@ func convertIssueChildren[T any](args issueChildConverterArgs[T]) errors.Error {
 			// Replace, not merge: drop the domain rows of every issue about to be converted. The
 			// raw-origin based delete of a full sync alone misses rows whose tool row came from
 			// another raw table (remote links, development panels) or that another board wrote.
-			err := deleteDomainRowsOfBoardIssues(db, connectionId, boardId, since, args.DomainModel, args.DomainIssueColumn)
+			err := deleteDomainRowsOfBoardIssues(db, connectionId, boardId, args.ToolTable, since, args.DomainModel, args.DomainIssueColumn)
 			if err != nil {
 				return nil, err
 			}
@@ -93,11 +95,7 @@ func convertIssueChildren[T any](args issueChildConverterArgs[T]) errors.Error {
 				dal.Where("jbi.connection_id = ? AND jbi.board_id = ?", connectionId, boardId),
 			}
 			if since != nil {
-				clauses = append(clauses,
-					dal.Join(`INNER JOIN _tool_jira_issues ji
-						ON ji.connection_id = child.connection_id AND ji.issue_id = child.issue_id`),
-					dal.Where("ji.updated_at >= ?", since),
-				)
+				clauses = append(clauses, issueChangedSince(connectionId, args.ToolTable, *since))
 			}
 			return db.Cursor(clauses...)
 		},
@@ -109,19 +107,24 @@ func convertIssueChildren[T any](args issueChildConverterArgs[T]) errors.Error {
 	return converter.Execute()
 }
 
-// boardIssueIds returns the ids of the board's issues, or with since only those whose tool-layer
-// row was written at or after since.
-func boardIssueIds(db dal.Dal, connectionId, boardId uint64, since *time.Time) ([]uint64, errors.Error) {
+// issueChangedSince matches the rows of _tool_jira_board_issues jbi whose issue row, or one of
+// whose child rows in toolTable, was written at or after since. The subqueries are uncorrelated,
+// so the database evaluates each of them once instead of once per board issue.
+func issueChangedSince(connectionId uint64, toolTable string, since time.Time) dal.Clause {
+	return dal.Where(`(jbi.issue_id IN (SELECT issue_id FROM _tool_jira_issues WHERE connection_id = ? AND updated_at >= ?)
+		OR jbi.issue_id IN (SELECT issue_id FROM `+toolTable+` WHERE connection_id = ? AND updated_at >= ?))`,
+		connectionId, since, connectionId, since)
+}
+
+// boardIssueIds returns the ids of the board's issues, or with since only those changed at or
+// after since (see issueChangedSince).
+func boardIssueIds(db dal.Dal, connectionId, boardId uint64, toolTable string, since *time.Time) ([]uint64, errors.Error) {
 	clauses := []dal.Clause{
 		dal.From("_tool_jira_board_issues jbi"),
 		dal.Where("jbi.connection_id = ? AND jbi.board_id = ?", connectionId, boardId),
 	}
 	if since != nil {
-		clauses = append(clauses,
-			dal.Join(`INNER JOIN _tool_jira_issues ji
-				ON ji.connection_id = jbi.connection_id AND ji.issue_id = jbi.issue_id`),
-			dal.Where("ji.updated_at >= ?", since),
-		)
+		clauses = append(clauses, issueChangedSince(connectionId, toolTable, *since))
 	}
 	var issueIds []uint64
 	err := db.Pluck("jbi.issue_id", &issueIds, clauses...)
@@ -129,9 +132,9 @@ func boardIssueIds(db dal.Dal, connectionId, boardId uint64, since *time.Time) (
 }
 
 // deleteDomainRowsOfBoardIssues deletes the domain rows of model that belong to the board's issues
-// (with since: to those updated at or after since). issueColumn holds the domain issue id in model.
-func deleteDomainRowsOfBoardIssues(db dal.Dal, connectionId, boardId uint64, since *time.Time, model any, issueColumn string) errors.Error {
-	issueIds, err := boardIssueIds(db, connectionId, boardId, since)
+// (with since: to those changed at or after since). issueColumn holds the domain issue id in model.
+func deleteDomainRowsOfBoardIssues(db dal.Dal, connectionId, boardId uint64, toolTable string, since *time.Time, model any, issueColumn string) errors.Error {
+	issueIds, err := boardIssueIds(db, connectionId, boardId, toolTable, since)
 	if err != nil {
 		return err
 	}

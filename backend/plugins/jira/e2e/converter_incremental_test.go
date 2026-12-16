@@ -19,6 +19,7 @@ package e2e
 
 import (
 	"context"
+	"reflect"
 	"sort"
 	"testing"
 	"time"
@@ -30,12 +31,14 @@ import (
 	"github.com/apache/devlake/core/plugin"
 	"github.com/apache/devlake/core/runner"
 	"github.com/apache/devlake/helpers/e2ehelper"
+	"github.com/apache/devlake/helpers/pluginhelper/api"
 	contextimpl "github.com/apache/devlake/impls/context"
 	"github.com/apache/devlake/plugins/jira/impl"
 	"github.com/apache/devlake/plugins/jira/models"
 	"github.com/apache/devlake/plugins/jira/tasks"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm/schema"
 )
 
 const (
@@ -90,29 +93,91 @@ func TestIssueChildConvertersIncremental(t *testing.T) {
 	assert.Equal(t, []string{"10:1", "10:2", "10:3"}, domainSprintIssues(t, dataflowTester),
 		"only sprint memberships of the board's issues are converted")
 
-	// the issue extractor runs again for two issues: it rewrites their tool rows and children
+	// The issue extractor runs again for two issues. Like issue_extractor.go it deletes their labels
+	// and sprint memberships, then upserts the issue rows and the new children with BatchSave.
 	reextract := func(issueId uint64) {
-		require.NoError(t, db.Model(&models.JiraIssue{}).
-			Where("connection_id = ? AND issue_id = ?", incConnectionId, issueId).
-			Update("updated_at", time.Now()).Error)
 		require.NoError(t, db.Where("connection_id = ? AND issue_id = ?", incConnectionId, issueId).Delete(&models.JiraIssueLabel{}).Error)
 		require.NoError(t, db.Where("connection_id = ? AND issue_id = ?", incConnectionId, issueId).Delete(&models.JiraSprintIssue{}).Error)
+		batchSave(t, dataflowTester, &models.JiraIssue{ConnectionId: incConnectionId, IssueId: issueId, Created: lastWeek, Updated: lastWeek})
 	}
 	reextract(issueChanged)
 	addLabels(t, dataflowTester, issueChanged, "keep", "new")
 	addSprintIssues(t, dataflowTester, 11, issueChanged)
 	reextract(issueCleared)
-	// a child row of an issue that was not extracted again must not be read by an incremental run
-	addLabels(t, dataflowTester, issueUntouched, "unseen")
+	// A child row written without its issue row, as worklogs, comments and remote links are by their
+	// own extractors, possibly in a later run: the incremental run must convert it too.
+	addLabels(t, dataflowTester, issueUntouched, "late")
 
 	runSubtaskKeepingState(t, dataflowTester, tasks.ConvertIssueLabelsMeta, taskData)
 	runSubtaskKeepingState(t, dataflowTester, tasks.ConvertSprintIssuesMeta, taskData)
-	assert.Equal(t, []string{"1:keep", "1:new", "3:stay"}, domainLabels(t, dataflowTester))
+	assert.Equal(t, []string{"1:keep", "1:new", "3:late", "3:stay"}, domainLabels(t, dataflowTester))
 	assert.Equal(t, []string{"11:1", "10:3"}, domainSprintIssues(t, dataflowTester))
+
+	// nothing was written since: an incremental run changes nothing, and a child row with an old
+	// write time is not read
+	require.NoError(t, db.Create(&models.JiraIssueLabel{
+		ConnectionId: incConnectionId, IssueId: issueUntouched, LabelName: "unseen",
+		NoPKModel: common.NoPKModel{CreatedAt: lastWeek, UpdatedAt: lastWeek},
+	}).Error)
+	runSubtaskKeepingState(t, dataflowTester, tasks.ConvertIssueLabelsMeta, taskData)
+	assert.Equal(t, []string{"1:keep", "1:new", "3:late", "3:stay"}, domainLabels(t, dataflowTester))
 
 	// full sync: every child row of the board is converted again
 	dataflowTester.Subtask(tasks.ConvertIssueLabelsMeta, taskData)
-	assert.Equal(t, []string{"1:keep", "1:new", "3:stay", "3:unseen"}, domainLabels(t, dataflowTester))
+	assert.Equal(t, []string{"1:keep", "1:new", "3:late", "3:stay", "3:unseen"}, domainLabels(t, dataflowTester))
+}
+
+// TestIssueCommitConvertersShaPatternChange checks that changing the commit SHA pattern makes the
+// next run of both commit converters a full sync. With a new pattern the remote link extractor may
+// find no commit for an issue at all, so no tool row shows the change.
+func TestIssueCommitConvertersShaPatternChange(t *testing.T) {
+	for _, tc := range []struct {
+		meta   plugin.SubTaskMeta
+		domain schema.Tabler
+	}{
+		{tasks.ConvertIssueCommitsMeta, &crossdomain.IssueCommit{}},
+		{tasks.ConvertIssueRepoCommitsMeta, &crossdomain.IssueRepoCommit{}},
+	} {
+		t.Run(tc.meta.Name, func(t *testing.T) {
+			var jira impl.Jira
+			dataflowTester := e2ehelper.NewDataFlowTester(t, "jira", jira)
+			scopeConfig := &models.JiraScopeConfig{RemotelinkCommitShaPattern: `/commit/(\w{40})`}
+			taskData := &tasks.JiraTaskData{
+				Options: &tasks.JiraOptions{ConnectionId: incConnectionId, BoardId: incBoardId, ScopeConfig: scopeConfig},
+			}
+			dataflowTester.FlushTabler(&coremodels.SubtaskState{})
+			dataflowTester.FlushTabler(&models.JiraIssue{})
+			dataflowTester.FlushTabler(&models.JiraBoardIssue{})
+			dataflowTester.FlushTabler(&models.JiraIssueCommit{})
+			dataflowTester.FlushTabler(tc.domain)
+
+			db := dataflowTester.Db
+			lastWeek := time.Now().Add(-7 * 24 * time.Hour)
+			require.NoError(t, db.Create(&models.JiraBoardIssue{ConnectionId: incConnectionId, BoardId: incBoardId, IssueId: issueUntouched}).Error)
+			require.NoError(t, db.Create(&models.JiraIssue{
+				ConnectionId: incConnectionId, IssueId: issueUntouched, Created: lastWeek, Updated: lastWeek,
+				NoPKModel: common.NoPKModel{CreatedAt: lastWeek, UpdatedAt: lastWeek},
+			}).Error)
+			batchSave(t, dataflowTester, &models.JiraIssueCommit{
+				ConnectionId: incConnectionId, IssueId: issueUntouched,
+				CommitSha: "0123456789abcdef0123456789abcdef01234567",
+				CommitUrl: "https://git.example.com/group/project/-/commit/0123456789abcdef0123456789abcdef01234567",
+			})
+			count := func() int64 {
+				var n int64
+				require.NoError(t, db.Model(tc.domain).Count(&n).Error)
+				return n
+			}
+			runSubtaskKeepingState(t, dataflowTester, tc.meta, taskData)
+			require.Equal(t, int64(1), count())
+
+			// re-extracting with a new pattern finds no commit in the remote link any more
+			require.NoError(t, db.Where("connection_id = ?", incConnectionId).Delete(&models.JiraIssueCommit{}).Error)
+			scopeConfig.RemotelinkCommitShaPattern = `/commits?/([0-9a-f]{7})$`
+			runSubtaskKeepingState(t, dataflowTester, tc.meta, taskData)
+			assert.Equal(t, int64(0), count(), "the stale commit link is removed")
+		})
+	}
 }
 
 // TestIssueRepoCommitConverterConfigChange checks that changing the remote link repo patterns of the
@@ -178,22 +243,34 @@ func runSubtaskKeepingState(t *testing.T, dataflowTester *e2ehelper.DataFlowTest
 	require.NoError(t, subtaskMeta.EntryPoint(subtaskCtx))
 }
 
+// batchSave upserts rows the way the extractors do, so their write times are set like in a real run.
+func batchSave[T any](t *testing.T, dataflowTester *e2ehelper.DataFlowTester, rows ...*T) {
+	t.Helper()
+	basicRes := runner.CreateBasicRes(dataflowTester.Cfg, dataflowTester.Log, dataflowTester.Db)
+	saver, err := api.NewBatchSave(basicRes, reflect.TypeOf(rows[0]), len(rows))
+	require.NoError(t, err)
+	for _, row := range rows {
+		require.NoError(t, saver.Add(row))
+	}
+	require.NoError(t, saver.Close())
+}
+
 func addLabels(t *testing.T, dataflowTester *e2ehelper.DataFlowTester, issueId uint64, labels ...string) {
 	t.Helper()
+	rows := make([]*models.JiraIssueLabel, 0, len(labels))
 	for _, label := range labels {
-		require.NoError(t, dataflowTester.Db.Create(&models.JiraIssueLabel{
-			ConnectionId: incConnectionId, IssueId: issueId, LabelName: label,
-		}).Error)
+		rows = append(rows, &models.JiraIssueLabel{ConnectionId: incConnectionId, IssueId: issueId, LabelName: label})
 	}
+	batchSave(t, dataflowTester, rows...)
 }
 
 func addSprintIssues(t *testing.T, dataflowTester *e2ehelper.DataFlowTester, sprintId uint64, issueIds ...uint64) {
 	t.Helper()
+	rows := make([]*models.JiraSprintIssue, 0, len(issueIds))
 	for _, issueId := range issueIds {
-		require.NoError(t, dataflowTester.Db.Create(&models.JiraSprintIssue{
-			ConnectionId: incConnectionId, SprintId: sprintId, IssueId: issueId,
-		}).Error)
+		rows = append(rows, &models.JiraSprintIssue{ConnectionId: incConnectionId, SprintId: sprintId, IssueId: issueId})
 	}
+	batchSave(t, dataflowTester, rows...)
 }
 
 // domainLabels returns "<jira issue id>:<label>" for every domain label, sorted.

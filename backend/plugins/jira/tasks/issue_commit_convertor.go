@@ -36,6 +36,10 @@ var ConvertIssueCommitsMeta = plugin.SubTaskMeta{
 func ConvertIssueCommits(taskCtx plugin.SubTaskContext) errors.Error {
 	data := taskCtx.GetData().(*JiraTaskData)
 	connectionId := data.Options.ConnectionId
+	var commitShaPattern string
+	if sc := data.Options.ScopeConfig; sc != nil {
+		commitShaPattern = sc.RemotelinkCommitShaPattern
+	}
 	issueIdGenerator := didgen.NewDomainIdGenerator(&models.JiraIssue{})
 	return convertIssueChildren(issueChildConverterArgs[models.JiraIssueCommit]{
 		SubtaskCtx:        taskCtx,
@@ -44,6 +48,10 @@ func ConvertIssueCommits(taskCtx plugin.SubTaskContext) errors.Error {
 		ToolTable:         "_tool_jira_issue_commits",
 		DomainModel:       &crossdomain.IssueCommit{},
 		DomainIssueColumn: "issue_id",
+		// The remote link extractor derives the commit rows from the SHA pattern without touching the
+		// issue row, and a pattern change can remove an issue's commits altogether, so changing it
+		// must reconvert everything.
+		SubtaskConfig: map[string]any{"remotelinkCommitShaPattern": commitShaPattern},
 		Convert: func(issueCommit *models.JiraIssueCommit) ([]any, errors.Error) {
 			return []any{&crossdomain.IssueCommit{
 				IssueId:   issueIdGenerator.Generate(connectionId, issueCommit.IssueId),
