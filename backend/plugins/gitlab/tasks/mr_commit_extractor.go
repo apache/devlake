@@ -20,6 +20,7 @@ package tasks
 import (
 	"encoding/json"
 
+	"github.com/apache/devlake/core/dal"
 	"github.com/apache/devlake/core/errors"
 	"github.com/apache/devlake/core/models/common"
 	"github.com/apache/devlake/core/plugin"
@@ -104,11 +105,59 @@ func ExtractApiMergeRequestsCommits(subtaskCtx plugin.SubTaskContext) errors.Err
 		return err
 	}
 
+	if extractor.IsIncremental() {
+		// MRs collected again come with their complete current commit list, so drop what
+		// was extracted for them before: commits removed by a force-push must not linger.
+		err = deleteMrCommitsOfRecollectedMrs(subtaskCtx, extractor.SubtaskStateManager, subtaskCommonArgs, data)
+		if err != nil {
+			return err
+		}
+	}
+
 	if err := extractor.Execute(); err != nil {
 		return err
 	}
 
 	return updateMrCommitUpdatedAt(subtaskCtx)
+}
+
+// deleteMrCommitsOfRecollectedMrs deletes the extracted commits of every MR that has raw
+// rows in the range the incremental extraction is about to process.
+func deleteMrCommitsOfRecollectedMrs(
+	subtaskCtx plugin.SubTaskContext,
+	stateManager *api.SubtaskStateManager,
+	args *api.SubtaskCommonArgs,
+	data *GitlabTaskData,
+) errors.Error {
+	db := subtaskCtx.GetDal()
+	table := args.GetRawDataTable()
+	if !db.HasTable(table) {
+		return nil
+	}
+	clauses := []dal.Clause{dal.From(table), dal.Where("params = ?", args.GetRawDataParams())}
+	if since := stateManager.GetSince(); since != nil {
+		clauses = append(clauses, dal.Where("created_at >= ?", since))
+	}
+	clauses = append(clauses, dal.Where("created_at < ?", stateManager.GetUntil()))
+	mrSet := map[int]bool{}
+	err := forEachRawMrInput(db, func(_ uint64, mrId int) { mrSet[mrId] = true }, clauses...)
+	if err != nil {
+		return err
+	}
+	mrIds := make([]int, 0, len(mrSet))
+	for mrId := range mrSet {
+		mrIds = append(mrIds, mrId)
+	}
+	for start := 0; start < len(mrIds); start += deleteBatchSize {
+		end := min(start+deleteBatchSize, len(mrIds))
+		err = db.Delete(&models.GitlabMrCommit{}, dal.Where(
+			"connection_id = ? AND merge_request_id IN ?", data.Options.ConnectionId, mrIds[start:end],
+		))
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // updateMrCommitUpdatedAt refreshes `_tool_gitlab_merge_requests.commit_updated_at` with the
