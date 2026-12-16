@@ -186,6 +186,10 @@ func (s *WorkerScheduler) WaitAsync() errors.Error {
 func (s *WorkerScheduler) Reset(interval time.Duration) {
 	s.tickInterval = interval
 	s.ticker.Reset(interval)
+	// other clients of the same connection must slow down (or speed up) too
+	if s.sharedPacer != nil {
+		s.sharedPacer.setInterval(interval)
+	}
 }
 
 // GetTickInterval returns current tick interval of the WorkScheduler

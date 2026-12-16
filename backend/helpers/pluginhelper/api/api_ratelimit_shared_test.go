@@ -210,3 +210,58 @@ func TestCreateAsyncApiClientSharesPacerPerConnection(t *testing.T) {
 	assert.Nil(t, newClient("", "").sharedPacer, "clients without a connection are not shared")
 	assert.Nil(t, newClient("test#1", "false").sharedPacer, "API_RATE_LIMIT_SHARED=false turns sharing off")
 }
+
+// A caller that gives up while waiting must not book a slot, otherwise
+// cancelled requests push back the requests that are still running.
+func TestSharedPacerCancelledWaiterBooksNoSlot(t *testing.T) {
+	const interval = 50 * time.Millisecond
+	p := &sharedPacer{interval: interval}
+	require.NoError(t, p.Wait(context.Background()))
+	for i := 0; i < 5; i++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Millisecond)
+		assert.ErrorIs(t, p.Wait(ctx), context.DeadlineExceeded)
+		cancel()
+	}
+	start := time.Now()
+	require.NoError(t, p.Wait(context.Background()))
+	// one interval after the first call at most, not six
+	assert.Less(t, time.Since(start), 2*interval)
+}
+
+// A rate limit recalculated by one client (for example from the API's rate
+// limit headers) applies to all clients sharing the connection's pacer.
+func TestWorkerSchedulerResetUpdatesSharedPacer(t *testing.T) {
+	s, err := NewWorkerScheduler(context.Background(), 1, time.Second, unithelper.DummyLogger())
+	require.NoError(t, err)
+	defer s.Release()
+	s.sharedPacer = &sharedPacer{interval: time.Second}
+	s.Reset(250 * time.Millisecond)
+	s.sharedPacer.mu.Lock()
+	defer s.sharedPacer.mu.Unlock()
+	assert.Equal(t, 250*time.Millisecond, s.sharedPacer.interval)
+}
+
+func TestCreateAsyncApiClientParsesRateLimitShared(t *testing.T) {
+	create := func(shared string) (*ApiAsyncClient, errors.Error) {
+		apiClient := &ApiClient{}
+		apiClient.Setup("https://example.invalid/", nil, 0)
+		apiClient.SetRateLimitKey("test#parse")
+		c, err := CreateAsyncApiClient(newRateLimitTestTaskContext(t, shared), apiClient, nil)
+		if c != nil {
+			t.Cleanup(c.Release)
+		}
+		return c, err
+	}
+	for _, v := range []string{"false", "False", "0"} {
+		c, err := create(v)
+		require.NoError(t, err)
+		assert.Nil(t, c.sharedPacer, "API_RATE_LIMIT_SHARED=%s turns sharing off", v)
+	}
+	for _, v := range []string{"", "true", "1"} {
+		c, err := create(v)
+		require.NoError(t, err)
+		assert.NotNil(t, c.sharedPacer, "API_RATE_LIMIT_SHARED=%q keeps sharing on", v)
+	}
+	_, err := create("maybe")
+	assert.Error(t, err, "an invalid value is reported instead of silently sharing")
+}

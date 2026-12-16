@@ -38,28 +38,31 @@ type sharedPacer struct {
 	next     time.Time
 }
 
-// Wait blocks until the caller's turn comes up or ctx is done.
+// Wait blocks until the caller's turn comes up or ctx is done. A slot is only
+// taken when it is used: a caller whose ctx is cancelled while waiting books
+// nothing, so cancelling many waiting requests does not delay the next ones.
 func (p *sharedPacer) Wait(ctx context.Context) error {
-	p.mu.Lock()
-	now := time.Now()
-	slot := p.next
-	if slot.Before(now) {
-		slot = now
-	}
-	p.next = slot.Add(p.interval)
-	p.mu.Unlock()
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		p.mu.Lock()
+		now := time.Now()
+		if !now.Before(p.next) {
+			p.next = now.Add(p.interval)
+			p.mu.Unlock()
+			return nil
+		}
+		delay := p.next.Sub(now)
+		p.mu.Unlock()
 
-	delay := time.Until(slot)
-	if delay <= 0 {
-		return ctx.Err()
-	}
-	timer := time.NewTimer(delay)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		return nil
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
 	}
 }
 
