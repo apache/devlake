@@ -26,6 +26,7 @@ import (
 	"github.com/apache/devlake/plugins/azuredevops_go/impl"
 	"github.com/apache/devlake/plugins/azuredevops_go/models"
 	"github.com/apache/devlake/plugins/azuredevops_go/tasks"
+	"github.com/stretchr/testify/require"
 )
 
 func TestAzuredevopsTimelineDataFlow(t *testing.T) {
@@ -73,6 +74,18 @@ func TestAzuredevopsTimelineDataFlow(t *testing.T) {
 			"change_id",
 		},
 	)
+
+	// Build ids are only unique within an Azure DevOps organization, so another
+	// connection can hold a build with the same id. Its timeline records must
+	// not be converted into tasks of the build of connection 1.
+	require.NoError(t, dataflowTester.Dal.CreateOrUpdate(&models.AzuredevopsTimelineRecord{
+		ConnectionId: 2,
+		RecordId:     "5f0f1a52-0d3c-4e7b-9a53-6c1f1f0a2b11",
+		BuildId:      12,
+		Name:         "other connection job",
+		State:        "completed",
+		Result:       "succeeded",
+	}))
 
 	dataflowTester.FlushTabler(&devops.CICDTask{})
 	dataflowTester.Subtask(tasks.ConvertApiTimelineRecordsMeta, taskData)

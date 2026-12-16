@@ -150,7 +150,7 @@ const renderCollapseItems = ({
               }
             />
             <span>.</span>
-            <HelpTooltip content="View your Bamboo Builds: https://confluence.atlassian.com/bamboo/viewing-a-plan-s-build-information-289276861.html" />
+            <HelpTooltip content="If one of its job builds matches, the result and dates of the Deployment are taken from the matching job builds instead of the plan build. View your Bamboo Builds: https://confluence.atlassian.com/bamboo/viewing-a-plan-s-build-information-289276861.html" />
           </div>
           <div style={{ margin: '8px 0', paddingLeft: 28 }}>
             <span>If the name also matches</span>
@@ -166,7 +166,7 @@ const renderCollapseItems = ({
               }
             />
             <span>, this Deployment is a ‘Production Deployment’</span>
-            <HelpTooltip content="If you leave this field empty, all Deployments will be tagged as in the Production environment. " />
+            <HelpTooltip content="If you leave this field empty, all Deployments will be tagged as in the Production environment. A Deployment detected by its job builds only counts as successful if the latest attempt of every job build matching both patterns succeeded (every job build matching the deployment pattern if this field is empty), so use this field to exclude non-production job builds." />
           </div>
         </>
       ),
