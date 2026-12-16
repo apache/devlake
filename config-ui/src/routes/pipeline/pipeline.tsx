@@ -15,34 +15,56 @@
  * limitations under the License.
  *
  */
-import { useParams } from 'react-router-dom';
-import { Card } from 'antd';
 
+import { useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { Card, Descriptions, Space } from 'antd';
+
+import API from '@/api';
 import { PageHeader } from '@/components';
 import { PATHS } from '@/config';
+import { useRefreshData } from '@/hooks';
 
 import { PipelineInfo, PipelineTasks } from './components';
 
 export const Pipeline = () => {
-  const { id } = useParams();
+  const { id } = useParams() as { id: string };
+  const [version, setVersion] = useState(0);
+
+  const { data } = useRefreshData(() => API.pipeline.get(id), [id]);
+
+  const handleChange = () => setVersion((v) => v + 1);
 
   return (
     <PageHeader
       breadcrumbs={[
         { name: 'Advanced', path: PATHS.BLUEPRINTS() },
         { name: 'Pipelines', path: PATHS.PIPELINES() },
-        {
-          name: id as string,
-          path: `/pipelines/${id}`,
-        },
+        { name: `Pipeline ${id}`, path: PATHS.PIPELINE(id) },
       ]}
     >
-      <Card>
-        <PipelineInfo id={id as string} />
-      </Card>
-      <Card>
-        <PipelineTasks id={id as string} />
-      </Card>
+      <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
+        {data && (data.blueprintId || data.projectName) && (
+          <Descriptions size="small" column={3}>
+            {data.blueprintId ? (
+              <Descriptions.Item label="Blueprint">
+                <Link to={PATHS.BLUEPRINT(data.blueprintId)}>{data.name || data.blueprintId}</Link>
+              </Descriptions.Item>
+            ) : null}
+            {data.projectName ? (
+              <Descriptions.Item label="Project">
+                <Link to={PATHS.PROJECT(data.projectName)}>{data.projectName}</Link>
+              </Descriptions.Item>
+            ) : null}
+          </Descriptions>
+        )}
+        <Card>
+          <PipelineInfo id={id} version={version} onChange={handleChange} />
+        </Card>
+        <Card title="Stages and tasks" extra="Expand a task to see its subtasks">
+          <PipelineTasks id={id} version={version} onChange={handleChange} />
+        </Card>
+      </Space>
     </PageHeader>
   );
 };

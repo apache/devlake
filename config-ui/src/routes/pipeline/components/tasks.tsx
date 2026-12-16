@@ -16,106 +16,204 @@
  *
  */
 
-import { useState } from 'react';
-import { CheckCircleOutlined, CloseCircleOutlined, StopOutlined, DownOutlined, UpOutlined } from '@ant-design/icons';
-import { Button } from 'antd';
-import { groupBy, sortBy } from 'lodash';
+import { useMemo, useState } from 'react';
+import { RedoOutlined } from '@ant-design/icons';
+import { Button, Collapse, Space, Table, Tooltip, Typography } from 'antd';
+import { groupBy, maxBy, minBy, sortBy } from 'lodash';
 
 import API from '@/api';
 import { Loading } from '@/components';
 import { useAutoRefresh } from '@/hooks';
-import { ITask, IPipelineStatus } from '@/types';
+import { IPipeline, ITask, IPipelineStatus } from '@/types';
+import { formatTime, operator } from '@/utils';
 
-import * as S from '../styled';
+import { isPipelineFinished } from '../constant';
 
-import { PipelineTask } from './task';
+import { PipelineStatus } from './status';
+import { formatElapsed } from './duration';
+import { PipelineSubtasks } from './subtasks';
+import { getTaskName } from './task-name';
 
 interface Props {
   id: ID;
-  style?: React.CSSProperties;
+  // bump to reload immediately, e.g. after the pipeline was re-run elsewhere on the page
+  version?: number;
+  onChange?: () => void;
 }
 
-export const PipelineTasks = ({ id, style }: Props) => {
-  const [isOpen, setIsOpen] = useState(true);
+const stageStatus = (tasks: ITask[]) => {
+  switch (true) {
+    case tasks.some((task) => [IPipelineStatus.ACTIVE, IPipelineStatus.RUNNING].includes(task.status)):
+      return IPipelineStatus.RUNNING;
+    case tasks.every((task) => task.status === IPipelineStatus.COMPLETED):
+      return IPipelineStatus.COMPLETED;
+    case tasks.some((task) => task.status === IPipelineStatus.FAILED):
+      return IPipelineStatus.FAILED;
+    case tasks.some((task) => task.status === IPipelineStatus.CANCELLED):
+      return IPipelineStatus.CANCELLED;
+    default:
+      return IPipelineStatus.CREATED;
+  }
+};
 
-  // const { version } = usePipeline();
+const TaskRetry = ({ task, onChange }: { task: ITask; onChange?: () => void }) => {
+  const [operating, setOperating] = useState(false);
 
-  const { data } = useAutoRefresh<ITask[]>(
-    async () => {
-      const taskRes = await API.pipeline.tasks(id);
-      return taskRes.tasks;
-    },
-    [],
-    {
-      cancel: (data) => {
-        return !!(
-          data &&
-          data.every((task) =>
-            [IPipelineStatus.COMPLETED, IPipelineStatus.FAILED, IPipelineStatus.CANCELLED].includes(task.status),
-          )
-        );
-      },
-    },
-  );
-
-  const stages = groupBy(sortBy(data, 'id'), 'pipelineRow');
-
-  const handleToggleOpen = () => setIsOpen(!isOpen);
+  const handleRetry = async () => {
+    const [success] = await operator(() => API.task.rertun(task.id), {
+      setOperating,
+      formatMessage: () => `Retrying task ${task.id}`,
+    });
+    if (success) {
+      onChange?.();
+    }
+  };
 
   return (
-    <S.Tasks>
-      <div className="inner">
-        <S.TasksHeader>
-          {Object.keys(stages).map((key) => {
-            let status;
+    <Tooltip title="Retry this task">
+      <Button size="small" aria-label="Retry task" loading={operating} icon={<RedoOutlined />} onClick={handleRetry} />
+    </Tooltip>
+  );
+};
 
-            switch (true) {
-              case !!stages[key].find((task) =>
-                [IPipelineStatus.ACTIVE, IPipelineStatus.RUNNING].includes(task.status),
-              ):
-                status = 'loading';
-                break;
-              case stages[key].every((task) => task.status === IPipelineStatus.COMPLETED):
-                status = 'success';
-                break;
-              case !!stages[key].find((task) => task.status === IPipelineStatus.FAILED):
-                status = 'error';
-                break;
-              case !!stages[key].find((task) => task.status === IPipelineStatus.CANCELLED):
-                status = 'cancel';
-                break;
-              default:
-                status = 'ready';
-                break;
-            }
+export const PipelineTasks = ({ id, version = 0, onChange }: Props) => {
+  const [localVersion, setLocalVersion] = useState(0);
 
-            return (
-              <li key={key} className={status}>
-                <strong>Stage {key}</strong>
-                {status === 'loading' && <Loading size={14} />}
-                {status === 'success' && <CheckCircleOutlined />}
-                {status === 'error' && <CloseCircleOutlined />}
-                {status === 'cancel' && <StopOutlined />}
-              </li>
-            );
-          })}
-        </S.TasksHeader>
-        <S.TasksList style={{ display: isOpen ? 'flex' : 'none' }}>
-          {Object.keys(stages).map((key) => (
-            <li key={key}>
-              {stages[key].map((task) => (
-                <PipelineTask key={task.id} task={task} />
-              ))}
-            </li>
-          ))}
-        </S.TasksList>
-      </div>
-      <Button
-        size="small"
-        className="collapse-control"
-        icon={isOpen ? <DownOutlined /> : <UpOutlined />}
-        onClick={handleToggleOpen}
-      />
-    </S.Tasks>
+  // The pipeline status decides when to stop polling and whether tasks can be
+  // retried: tasks of later stages stay "created" forever once a pipeline failed.
+  const { data: res } = useAutoRefresh<{ pipeline: IPipeline; tasks: ITask[] }>(
+    async () => {
+      const [pipeline, taskRes] = await Promise.all([API.pipeline.get(id), API.pipeline.tasks(id)]);
+      return { pipeline, tasks: taskRes.tasks };
+    },
+    [id, version, localVersion],
+    {
+      cancel: (res) => !!(res && isPipelineFinished(res.pipeline.status)),
+    },
+  );
+  const data = res?.tasks;
+
+  const stages = useMemo(() => {
+    const grouped = groupBy(sortBy(data ?? [], 'id'), 'pipelineRow');
+    return sortBy(Object.keys(grouped), (key) => Number(key)).map((key) => ({ key, tasks: grouped[key] }));
+  }, [data]);
+
+  if (!res || !data) {
+    return <Loading />;
+  }
+
+  if (!data.length) {
+    return <Typography.Text type="secondary">This pipeline has no tasks.</Typography.Text>;
+  }
+
+  // The backend refuses to re-run a single task while the pipeline is still running or queued.
+  const pipelineFinished = isPipelineFinished(res.pipeline.status);
+
+  const handleChange = () => {
+    setLocalVersion((v) => v + 1);
+    onChange?.();
+  };
+
+  return (
+    <Collapse
+      defaultActiveKey={stages.map((stage) => stage.key)}
+      items={stages.map(({ key, tasks }) => {
+        const status = stageStatus(tasks);
+        const finished = tasks.filter((task) => task.status === IPipelineStatus.COMPLETED).length;
+        const beganAt = minBy(tasks, (task) => task.beganAt ?? '9999')?.beganAt ?? null;
+        const finishedAt =
+          status === IPipelineStatus.RUNNING
+            ? null
+            : (maxBy(tasks, (task) => task.finishedAt ?? '')?.finishedAt ?? null);
+        return {
+          key,
+          label: (
+            <Space size="large">
+              <strong>Stage {key}</strong>
+              <PipelineStatus status={status} />
+              <Typography.Text type="secondary">
+                {finished}/{tasks.length} tasks completed
+              </Typography.Text>
+              <Typography.Text type="secondary">{formatElapsed(beganAt, finishedAt)}</Typography.Text>
+            </Space>
+          ),
+          children: (
+            <Table
+              rowKey="id"
+              size="small"
+              pagination={false}
+              dataSource={tasks}
+              expandable={{
+                expandedRowRender: (task) => (
+                  <Space orientation="vertical" style={{ width: '100%' }}>
+                    {task.status === IPipelineStatus.FAILED && task.message && (
+                      <Typography.Paragraph type="danger" copyable style={{ whiteSpace: 'pre-wrap', margin: 0 }}>
+                        {task.message}
+                      </Typography.Paragraph>
+                    )}
+                    <PipelineSubtasks pipelineId={id} taskId={task.id} taskFinished={isPipelineFinished(task.status)} />
+                  </Space>
+                ),
+              }}
+              columns={[
+                { title: 'Task', dataIndex: 'id', key: 'id', width: 90 },
+                {
+                  title: 'Name',
+                  key: 'name',
+                  render: (_, task) => getTaskName(task),
+                },
+                {
+                  title: 'Status',
+                  key: 'status',
+                  width: 220,
+                  render: (_, task) => (
+                    <>
+                      <PipelineStatus status={task.status} />
+                      {task.status === IPipelineStatus.FAILED && task.message && (
+                        <Typography.Text type="danger" ellipsis={{ tooltip: task.message }} style={{ maxWidth: 200 }}>
+                          {task.message}
+                        </Typography.Text>
+                      )}
+                    </>
+                  ),
+                },
+                {
+                  title: 'Subtasks',
+                  key: 'progress',
+                  width: 100,
+                  render: (_, { progressDetail }) =>
+                    progressDetail?.totalSubTasks
+                      ? `${progressDetail.finishedSubTasks}/${progressDetail.totalSubTasks}`
+                      : '-',
+                },
+                {
+                  title: 'Started at',
+                  dataIndex: 'beganAt',
+                  key: 'beganAt',
+                  width: 170,
+                  render: (val) => formatTime(val, 'YYYY-MM-DD HH:mm:ss'),
+                },
+                {
+                  title: 'Duration',
+                  key: 'duration',
+                  width: 110,
+                  render: (_, { status, beganAt, finishedAt }) =>
+                    formatElapsed(beganAt, isPipelineFinished(status) ? (finishedAt ?? beganAt) : null),
+                },
+                {
+                  title: '',
+                  key: 'action',
+                  width: 60,
+                  render: (_, task) =>
+                    pipelineFinished && isPipelineFinished(task.status) ? (
+                      <TaskRetry task={task} onChange={handleChange} />
+                    ) : null,
+                },
+              ]}
+            />
+          ),
+        };
+      })}
+    />
   );
 };

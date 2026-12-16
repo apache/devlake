@@ -33,12 +33,16 @@ import { PipelineDuration } from './duration';
 
 interface Props {
   id: ID;
+  // bump to reload immediately, e.g. after a task was re-run elsewhere on the page
+  version?: number;
+  onChange?: () => void;
 }
 
-export const PipelineInfo = ({ id }: Props) => {
+export const PipelineInfo = ({ id, version = 0, onChange }: Props) => {
   const [operating, setOperating] = useState(false);
+  const [localVersion, setLocalVersion] = useState(0);
 
-  const { data } = useAutoRefresh<IPipeline>(() => API.pipeline.get(id), [], {
+  const { data } = useAutoRefresh<IPipeline>(() => API.pipeline.get(id), [id, version, localVersion], {
     cancel: (data) => {
       return !!(
         data &&
@@ -58,7 +62,8 @@ export const PipelineInfo = ({ id }: Props) => {
     });
 
     if (success) {
-      // setVersion((v) => v + 1);
+      setLocalVersion((v) => v + 1);
+      onChange?.();
     }
   };
 
@@ -68,7 +73,8 @@ export const PipelineInfo = ({ id }: Props) => {
     });
 
     if (success) {
-      // setVersion((v) => v + 1);
+      setLocalVersion((v) => v + 1);
+      onChange?.();
     }
   };
 
@@ -109,7 +115,7 @@ export const PipelineInfo = ({ id }: Props) => {
         </li>
         <li>
           {[IPipelineStatus.ACTIVE, IPipelineStatus.RUNNING, IPipelineStatus.RERUN].includes(status) && (
-            <Button loading={operating} icon={<StopOutlined />} onClick={handleCancel} />
+            <Button aria-label="Cancel pipeline" loading={operating} icon={<StopOutlined />} onClick={handleCancel} />
           )}
           {totalTasks > 0 &&
             [
@@ -122,7 +128,7 @@ export const PipelineInfo = ({ id }: Props) => {
             )}
         </li>
       </ul>
-      {IPipelineStatus.FAILED === status && <p className="'message'">{message}</p>}
+      {IPipelineStatus.FAILED === status && <p className="message">{message}</p>}
     </S.Info>
   );
 };

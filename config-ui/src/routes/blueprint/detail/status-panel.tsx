@@ -43,6 +43,7 @@ export const StatusPanel = ({ from, blueprint, pipelineId, onRefresh }: Props) =
   const [page, setPage] = useState(1);
   const [pageSize] = useState(10);
   const [operating, setOperating] = useState(false);
+  const [version, setVersion] = useState(0);
 
   const navigate = useNavigate();
 
@@ -50,7 +51,7 @@ export const StatusPanel = ({ from, blueprint, pipelineId, onRefresh }: Props) =
 
   const { ready, data } = useRefreshData(
     () => API.blueprint.pipelines(blueprint.id, { page, pageSize }),
-    [blueprint.id, page, pageSize],
+    [blueprint.id, page, pageSize, version],
   );
 
   const handleResetType = () => {
@@ -205,6 +206,7 @@ export const StatusPanel = ({ from, blueprint, pipelineId, onRefresh }: Props) =
               total: data.count,
               onChange: setPage,
             }}
+            onChange={() => setVersion((v) => v + 1)}
           />
         )}
       </Space>

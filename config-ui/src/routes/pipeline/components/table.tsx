@@ -17,20 +17,21 @@
  */
 
 import { useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { CodeOutlined, FileZipOutlined, RightOutlined } from '@ant-design/icons';
-import { Table, Space, Modal } from 'antd';
+import { Table, Space } from 'antd';
 import { pick } from 'lodash';
 import { saveAs } from 'file-saver';
 
 import API from '@/api';
-import { DEVLAKE_ENDPOINT } from '@/config';
+import { DEVLAKE_ENDPOINT, PATHS } from '@/config';
 import { IconButton, Inspector } from '@/components';
 import { IPipeline } from '@/types';
 import { formatTime } from '@/utils';
 
 import { PipelineStatus } from './status';
 import { PipelineDuration } from './duration';
-import { PipelineTasks } from './tasks';
+import { PipelineActions } from './actions';
 
 interface Props {
   loading: boolean;
@@ -41,11 +42,14 @@ interface Props {
     pageSize: number;
     onChange: (page: number) => void;
   };
+  // called after a pipeline was cancelled or retried from the table
+  onChange?: () => void;
 }
 
-export const PipelineTable = ({ loading, dataSource, pagination }: Props) => {
+export const PipelineTable = ({ loading, dataSource, pagination, onChange }: Props) => {
   const [JSON, setJSON] = useState<any>(null);
-  const [id, setId] = useState<ID | null>(null);
+
+  const navigate = useNavigate();
 
   const handleShowJSON = (row: IPipeline) => {
     setJSON(pick(row, ['id', 'name', 'plan', 'skipOnFail']));
@@ -59,7 +63,7 @@ export const PipelineTable = ({ loading, dataSource, pagination }: Props) => {
   };
 
   const handleShowDetails = (id: ID) => {
-    setId(id);
+    navigate(PATHS.PIPELINE(id));
   };
 
   return (
@@ -74,6 +78,7 @@ export const PipelineTable = ({ loading, dataSource, pagination }: Props) => {
             dataIndex: 'id',
             key: 'id',
             align: 'center',
+            render: (id: ID) => <Link to={PATHS.PIPELINE(id)}>{id}</Link>,
           },
           {
             title: 'Blueprint Name',
@@ -117,6 +122,7 @@ export const PipelineTable = ({ loading, dataSource, pagination }: Props) => {
             align: 'center',
             render: (id: ID, row) => (
               <Space>
+                <PipelineActions pipeline={row} onChange={onChange} />
                 <IconButton icon={<CodeOutlined />} helptip="Configuration" onClick={() => handleShowJSON(row)} />
                 <IconButton icon={<FileZipOutlined />} helptip="Download Logs" onClick={() => handleDownloadLog(id)} />
                 <IconButton icon={<RightOutlined />} helptip="Detail" onClick={() => handleShowDetails(id)} />
@@ -128,11 +134,6 @@ export const PipelineTable = ({ loading, dataSource, pagination }: Props) => {
         pagination={pagination}
       />
       {JSON && <Inspector open title={`Pipeline ${JSON?.id}`} data={JSON} onClose={() => setJSON(null)} />}
-      {id && (
-        <Modal open width={820} centered title={`Pipeline ${id}`} footer={null} onCancel={() => setId(null)}>
-          <PipelineTasks id={id} />
-        </Modal>
-      )}
     </>
   );
 };
