@@ -140,7 +140,6 @@ var knownFullHistory = map[string]bool{
 	"jira/convertWorklogs":           true,
 	"jira/convertSprintIssues":       true,
 	"jira/convertIssueRelationships": true,
-	"jira/extractRemotelinks":        true,
 }
 
 // minRecords is the number of records below which a subtask is not checked for re-processing: small inputs such as
