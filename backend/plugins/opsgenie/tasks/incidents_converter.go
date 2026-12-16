@@ -64,14 +64,19 @@ func ConvertIncidents(taskCtx plugin.SubTaskContext) errors.Error {
 	db := taskCtx.GetDal()
 	data := taskCtx.GetData().(*OpsgenieTaskData)
 
-	// Correlates responder id with it's user or team name
+	// Correlates responder id with its user or team name.
+	// Responders, users and teams are stored per connection, so keep those joins
+	// inside the incident's connection. Assignments are not filtered by
+	// connection: their primary key is (responder_id, incident_id), so when two
+	// connections point to the same Opsgenie account the row carries the
+	// connection_id of whichever one extracted it last.
 	cursor, err := db.Cursor(
 		dal.Select("incidents.*, responders.id, responders.type, users.full_name, teams.name"),
 		dal.From("_tool_opsgenie_incidents AS incidents"),
 		dal.Join(`LEFT JOIN _tool_opsgenie_assignments AS assignments ON assignments.incident_id = incidents.id`),
-		dal.Join(`LEFT JOIN _tool_opsgenie_responders AS responders ON assignments.responder_id = responders.id`),
-		dal.Join(`LEFT JOIN _tool_opsgenie_users AS users ON users.id = responders.id`),
-		dal.Join(`LEFT JOIN _tool_opsgenie_teams AS teams ON teams.id = responders.id`),
+		dal.Join(`LEFT JOIN _tool_opsgenie_responders AS responders ON responders.connection_id = incidents.connection_id AND responders.id = assignments.responder_id`),
+		dal.Join(`LEFT JOIN _tool_opsgenie_users AS users ON users.connection_id = responders.connection_id AND users.id = responders.id`),
+		dal.Join(`LEFT JOIN _tool_opsgenie_teams AS teams ON teams.connection_id = responders.connection_id AND teams.id = responders.id`),
 		dal.Where("incidents.connection_id = ? AND incidents.service_id = ?", data.Options.ConnectionId, data.Options.ServiceId),
 	)
 

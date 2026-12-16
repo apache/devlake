@@ -62,5 +62,6 @@ func All() []plugin.MigrationScript {
 		new(addRawDataColumnsToSprintReport),
 		new(addJiraOAuth20260907),
 		new(convertScopeConfigByteaToJson20261118),
+		new(widenConnectionTokenToText),
 	}
 }

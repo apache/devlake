@@ -19,12 +19,14 @@ package e2e
 
 import (
 	"testing"
+	"time"
 
 	"github.com/apache/devlake/core/models/domainlayer/ticket"
 	"github.com/apache/devlake/helpers/e2ehelper"
 	"github.com/apache/devlake/plugins/github/impl"
 	"github.com/apache/devlake/plugins/github/models"
 	"github.com/apache/devlake/plugins/github/tasks"
+	"github.com/stretchr/testify/require"
 )
 
 func TestMilestoneDataFlow(t *testing.T) {
@@ -82,6 +84,21 @@ func TestMilestoneDataFlow(t *testing.T) {
 			"_raw_data_remark",
 		},
 	)
+
+	// Milestone ids are only unique within a GitHub server, so an issue of
+	// another connection can point at the same milestone id. It must not be
+	// added to the sprint of connection 1.
+	require.NoError(t, dataflowTester.Dal.CreateOrUpdate(&models.GithubIssue{
+		ConnectionId:    2,
+		GithubId:        999000001,
+		RepoId:          134018330,
+		Number:          1,
+		State:           "open",
+		Title:           "other connection issue",
+		MilestoneId:     7856149,
+		GithubCreatedAt: time.Date(2023, 3, 1, 8, 0, 0, 0, time.UTC),
+		GithubUpdatedAt: time.Date(2023, 3, 1, 8, 0, 0, 0, time.UTC),
+	}))
 
 	dataflowTester.FlushTabler(&ticket.Sprint{})
 	dataflowTester.FlushTabler(&ticket.BoardSprint{})

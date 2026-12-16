@@ -118,6 +118,10 @@ func LinkPrToIssue(taskCtx plugin.SubTaskContext) errors.Error {
 					break
 				}
 			}
+			if len(issueKeys) == 0 {
+				return nil, nil
+			}
+
 			var issues []*ticket.Issue
 
 			var clauses = []dal.Clause{
