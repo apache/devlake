@@ -45,7 +45,7 @@ func (*addTaskScopeLocks) Up(basicRes context.BasicRes) errors.Error {
 }
 
 func (*addTaskScopeLocks) Version() uint64 {
-	return 20261209000001
+	return 20261209000002
 }
 
 func (*addTaskScopeLocks) Name() string {
