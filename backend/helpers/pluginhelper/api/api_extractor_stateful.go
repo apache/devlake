@@ -140,58 +140,26 @@ func (extractor *StatefulApiExtractor[InputType]) Execute() errors.Error {
 	extractor.SetProgress(0, -1)
 	ctx := extractor.GetContext()
 
-	// process each record individually by ID
-	for _, id := range ids {
+	// load full records in chunks of IDs: one query per chunk instead of one
+	// per row, without holding a cursor open while results are written (#8405)
+	for start := 0; start < len(ids); start += statefulExtractorFetchSize {
 		select {
 		case <-ctx.Done():
 			return errors.Convert(ctx.Err())
 		default:
 		}
-
-		// load full record by ID
-		row := &RawData{}
-		err := db.First(row, dal.From(table), dal.Where("id = ?", id))
+		end := min(start+statefulExtractorFetchSize, len(ids))
+		var rows []*RawData
+		err := db.All(&rows, dal.From(table), dal.Where("id IN ?", ids[start:end]), dal.Orderby("id ASC"))
 		if err != nil {
-			return errors.Default.Wrap(err, "error loading full row by ID")
+			return errors.Default.Wrap(err, "error loading full rows by ID")
 		}
-
-		body := new(InputType)
-		err = errors.Convert(json.Unmarshal(row.Data, body))
-		if err != nil {
-			return err
-		}
-
-		if extractor.BeforeExtract != nil {
-			err = extractor.BeforeExtract(body, extractor.SubtaskStateManager)
+		for _, row := range rows {
+			err := extractor.extractRow(row, divider, table, params)
 			if err != nil {
 				return err
 			}
 		}
-
-		results, err := extractor.Extract(body, row)
-		if err != nil {
-			return errors.Default.Wrap(err, "error calling plugin Extract implementation")
-		}
-
-		for _, result := range results {
-			// get the batch operator for the specific type
-			batch, err := divider.ForType(reflect.TypeOf(result))
-			if err != nil {
-				return errors.Default.Wrap(err, "error getting batch from result")
-			}
-			// set raw data origin field
-			setRawDataOrigin(result, common.RawDataOrigin{
-				RawDataTable:  table,
-				RawDataParams: params,
-				RawDataId:     row.ID,
-			})
-			// records get saved into db when slots were max outed
-			err = batch.Add(result)
-			if err != nil {
-				return errors.Default.Wrap(err, "error adding result to batch")
-			}
-		}
-		extractor.IncProgress(1)
 	}
 
 	// save the last batches
@@ -204,3 +172,48 @@ func (extractor *StatefulApiExtractor[InputType]) Execute() errors.Error {
 }
 
 var _ plugin.SubTask = (*StatefulApiExtractor[any])(nil)
+
+// statefulExtractorFetchSize is the number of raw rows loaded per query
+const statefulExtractorFetchSize = 500
+
+// extractRow extracts one raw row and adds the results to their batches
+func (extractor *StatefulApiExtractor[InputType]) extractRow(row *RawData, divider *BatchSaveDivider, table, params string) errors.Error {
+	body := new(InputType)
+	err := errors.Convert(json.Unmarshal(row.Data, body))
+	if err != nil {
+		return err
+	}
+
+	if extractor.BeforeExtract != nil {
+		err = extractor.BeforeExtract(body, extractor.SubtaskStateManager)
+		if err != nil {
+			return err
+		}
+	}
+
+	results, err := extractor.Extract(body, row)
+	if err != nil {
+		return errors.Default.Wrap(err, "error calling plugin Extract implementation")
+	}
+
+	for _, result := range results {
+		// get the batch operator for the specific type
+		batch, err := divider.ForType(reflect.TypeOf(result))
+		if err != nil {
+			return errors.Default.Wrap(err, "error getting batch from result")
+		}
+		// set raw data origin field
+		setRawDataOrigin(result, common.RawDataOrigin{
+			RawDataTable:  table,
+			RawDataParams: params,
+			RawDataId:     row.ID,
+		})
+		// records get saved into db when slots were max outed
+		err = batch.Add(result)
+		if err != nil {
+			return errors.Default.Wrap(err, "error adding result to batch")
+		}
+	}
+	extractor.IncProgress(1)
+	return nil
+}
