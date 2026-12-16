@@ -39,15 +39,20 @@ environment variables or in `.env`.
 | `OTEL_EXPORTER_PROMETHEUS_PORT` | `9464` | Port of the Prometheus endpoint, served at `/metrics`. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://localhost:4318` | OTLP/HTTP collector, for example an OpenTelemetry Collector, Grafana Alloy, Tempo, Jaeger. |
 | `OTEL_SERVICE_NAME` | `devlake` | `service.name` resource attribute. |
+| `OTEL_TRACES_SAMPLER` | `parentbased_traceidratio` | Trace sampler. Set `always_on` to trace every pipeline. |
+| `OTEL_TRACES_SAMPLER_ARG` | `0.1` | Share of pipelines (root spans) that are traced, when the sampler is a ratio sampler. |
 
 Every other `OTEL_*` variable supported by the OpenTelemetry Go SDK also works,
 for example `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_METRIC_EXPORT_INTERVAL`,
 `OTEL_TRACES_SAMPLER`/`OTEL_TRACES_SAMPLER_ARG` and `OTEL_RESOURCE_ATTRIBUTES`.
 
-Two deliberate differences from the OpenTelemetry defaults:
+Three deliberate differences from the OpenTelemetry defaults:
 
 * The exporters default to `none` instead of `otlp`, so upgrading DevLake
   never starts sending data anywhere.
+* Traces are sampled: 10% of pipelines by default instead of all of them,
+  because one pipeline can issue hundreds of thousands of API requests, each a
+  span. A sampled pipeline is traced completely.
 * The Prometheus endpoint listens on all interfaces instead of `localhost`,
   because DevLake usually runs in a container where a localhost-only endpoint
   cannot be scraped. It is a separate port from the REST API, is not behind
@@ -56,6 +61,11 @@ Two deliberate differences from the OpenTelemetry defaults:
 
 OTLP is exported over `http/protobuf` only; gRPC is not included to keep the
 binary small.
+
+Telemetry never stops DevLake: if its setup fails (an unknown exporter name, a
+busy Prometheus port, ...) the error is logged and DevLake runs without
+telemetry. On SIGTERM or SIGINT the API server stops gracefully, so buffered
+metrics and spans are flushed before the process exits.
 
 ### Prometheus
 
@@ -179,6 +189,10 @@ Limitations, by design or for now:
   them, because plugins create their API client once per task.
 * Query strings are never recorded, some data sources accept credentials
   there. No trace context is sent to data sources.
+* `url.path` of outgoing API calls is exported as is, and on some data sources
+  it contains identifiers such as project, repository or user names. Keep that
+  in mind when choosing where traces are sent, or drop the attribute in your
+  collector.
 * SQL statements get no spans: a single pipeline issues far too many.
 * Python plugins are not instrumented.
 

@@ -20,11 +20,15 @@ package api
 import (
 	gocontext "context"
 	"encoding/json"
+	goerrors "errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	// "github.com/gin-contrib/cors"
@@ -75,9 +79,11 @@ func InjectCustomService(pipelineNotifier services.PipelineNotificationService, 
 // @BasePath /
 func CreateAndRunApiServer() {
 	// Telemetry first, so that everything after it is instrumented
+	// Telemetry is a side channel: a bad setting or a busy port must not stop
+	// DevLake, so a setup error only disables it.
 	shutdownTelemetry, err := telemetryimpl.Setup(gocontext.Background(), config.GetConfig(), logruslog.Global)
 	if err != nil {
-		panic(err)
+		logruslog.Global.Error(err, "telemetry is disabled because its setup failed")
 	}
 	defer func() {
 		ctx, cancel := gocontext.WithTimeout(gocontext.Background(), 5*time.Second)
@@ -197,10 +203,25 @@ func RunApiServer(router *gin.Engine) {
 		panic(fmt.Errorf("PORT [%s] must be int: %s", port, err.Error()))
 	}
 
-	// Start the server
-	err = router.Run(fmt.Sprintf(":%d", portNum))
-	if err != nil {
-		panic(err)
+	// Start the server. On SIGINT/SIGTERM it stops accepting requests and
+	// returns, so deferred cleanup such as the telemetry flush still runs.
+	ctx, stop := signal.NotifyContext(gocontext.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	srv := &http.Server{Addr: fmt.Sprintf(":%d", portNum), Handler: router.Handler()}
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- srv.ListenAndServe() }()
+	select {
+	case err = <-serveErr:
+		if err != nil && !goerrors.Is(err, http.ErrServerClosed) {
+			panic(err)
+		}
+	case <-ctx.Done():
+		logruslog.Global.Info("shutting down the API server")
+		shutdownCtx, cancel := gocontext.WithTimeout(gocontext.Background(), 10*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			logruslog.Global.Warn(err, "API server did not shut down cleanly")
+		}
 	}
 }
 

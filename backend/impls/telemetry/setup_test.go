@@ -20,6 +20,7 @@ package telemetry
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -122,7 +123,7 @@ func TestSetupOTLP(t *testing.T) {
 	}))
 	defer collector.Close()
 
-	for _, k := range []string{"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_SERVICE_NAME"} {
+	for _, k := range []string{"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_SERVICE_NAME", "OTEL_TRACES_SAMPLER", "OTEL_TRACES_SAMPLER_ARG"} {
 		_, set := os.LookupEnv(k)
 		require.False(t, set, "%s must not be set in the test environment", k)
 		key := k
@@ -140,6 +141,8 @@ func TestSetupOTLP(t *testing.T) {
 	v.Set("OTEL_TRACES_EXPORTER", "otlp")
 	v.Set("OTEL_EXPORTER_OTLP_ENDPOINT", collector.URL)
 	v.Set("OTEL_SERVICE_NAME", "devlake-test")
+	// DevLake samples 10% of the traces by default; this test needs its one trace
+	v.Set("OTEL_TRACES_SAMPLER", "always_on")
 	shutdown, err := Setup(context.Background(), v, logruslog.Global)
 	require.NoError(t, err)
 	assert.Equal(t, collector.URL, os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"), ".env settings must reach the SDK")
@@ -155,4 +158,50 @@ func TestSetupOTLP(t *testing.T) {
 	for path := range received {
 		assert.True(t, strings.HasPrefix(path, "/v1/"), path)
 	}
+}
+
+// A busy Prometheus port must not leave half of the telemetry installed: the
+// server logs the error and runs without telemetry.
+func TestSetupFailureInstallsNothing(t *testing.T) {
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer busy.Close()
+	_, port, err := net.SplitHostPort(busy.Addr().String())
+	require.NoError(t, err)
+
+	beforeMP, beforeTP := otel.GetMeterProvider(), otel.GetTracerProvider()
+	v := viper.New()
+	v.Set("OTEL_METRICS_EXPORTER", "prometheus")
+	v.Set("OTEL_EXPORTER_PROMETHEUS_HOST", "127.0.0.1")
+	v.Set("OTEL_EXPORTER_PROMETHEUS_PORT", port)
+	shutdown, err := Setup(context.Background(), v, logruslog.Global)
+	assert.Error(t, err)
+	assert.NoError(t, shutdown(context.Background()))
+	assert.Equal(t, beforeMP, otel.GetMeterProvider())
+	assert.Equal(t, beforeTP, otel.GetTracerProvider())
+	assert.False(t, devlaketelemetry.Enabled())
+}
+
+func TestDefaultTraceSampler(t *testing.T) {
+	t.Run("ratio by default", func(t *testing.T) {
+		t.Setenv("OTEL_TRACES_SAMPLER", "")
+		t.Setenv("OTEL_TRACES_SAMPLER_ARG", "")
+		defaultTraceSampler(logruslog.Global)
+		assert.Equal(t, "parentbased_traceidratio", os.Getenv("OTEL_TRACES_SAMPLER"))
+		assert.Equal(t, "0.1", os.Getenv("OTEL_TRACES_SAMPLER_ARG"))
+	})
+	t.Run("explicit sampler wins", func(t *testing.T) {
+		t.Setenv("OTEL_TRACES_SAMPLER", "always_on")
+		t.Setenv("OTEL_TRACES_SAMPLER_ARG", "")
+		defaultTraceSampler(logruslog.Global)
+		assert.Equal(t, "always_on", os.Getenv("OTEL_TRACES_SAMPLER"))
+		assert.Equal(t, "", os.Getenv("OTEL_TRACES_SAMPLER_ARG"))
+	})
+	t.Run("explicit ratio wins", func(t *testing.T) {
+		t.Setenv("OTEL_TRACES_SAMPLER", "")
+		t.Setenv("OTEL_TRACES_SAMPLER_ARG", "0.5")
+		defaultTraceSampler(logruslog.Global)
+		assert.Equal(t, "parentbased_traceidratio", os.Getenv("OTEL_TRACES_SAMPLER"))
+		assert.Equal(t, "0.5", os.Getenv("OTEL_TRACES_SAMPLER_ARG"))
+	})
 }

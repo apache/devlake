@@ -123,7 +123,28 @@ func parseExporters(value string, allowed ...string) ([]string, error) {
 
 // Setup installs the OpenTelemetry SDK as configured in cfg. When telemetry is
 // not enabled it does nothing and returns a no-op ShutdownFunc.
+//
+// On error nothing stays installed: exporters that were already started are
+// stopped and the global providers are reset to no-ops, so the caller can log
+// the error and carry on without telemetry.
 func Setup(ctx context.Context, cfg config.ConfigReader, logger log.Logger) (ShutdownFunc, error) {
+	// the propagator is set last, after the last step that can fail
+	prevMP, prevTP := otel.GetMeterProvider(), otel.GetTracerProvider()
+	shutdown, err := install(ctx, cfg, logger)
+	if err != nil {
+		if otel.GetMeterProvider() != prevMP {
+			otel.SetMeterProvider(prevMP)
+		}
+		if otel.GetTracerProvider() != prevTP {
+			otel.SetTracerProvider(prevTP)
+		}
+		devlaketelemetry.SetEnabled(false)
+		return func(context.Context) error { return nil }, err
+	}
+	return shutdown, nil
+}
+
+func install(ctx context.Context, cfg config.ConfigReader, logger log.Logger) (ShutdownFunc, error) {
 	noop := func(context.Context) error { return nil }
 	settings, err := LoadSettings(cfg)
 	if err != nil {
@@ -138,6 +159,9 @@ func Setup(ctx context.Context, cfg config.ConfigReader, logger log.Logger) (Shu
 	// headers, sampler, export interval, ...) from the process environment.
 	// Copy OTEL_* keys that only exist in the .env file so they apply too.
 	exportOtelSettingsToEnv(cfg)
+	if len(settings.TracesExporters) > 0 {
+		defaultTraceSampler(logger)
+	}
 	if p := strings.ToLower(os.Getenv("OTEL_EXPORTER_OTLP_PROTOCOL")); p != "" && p != "http/protobuf" {
 		logger.Warn(nil, "OTEL_EXPORTER_OTLP_PROTOCOL=%s is not supported, DevLake exports OTLP over http/protobuf", p)
 	}
@@ -206,7 +230,7 @@ func Setup(ctx context.Context, cfg config.ConfigReader, logger log.Logger) (Shu
 			_ = shutdown(ctx)
 			return noop, err
 		}
-		// the sampler is taken from OTEL_TRACES_SAMPLER, parentbased_always_on by default
+		// the sampler is taken from OTEL_TRACES_SAMPLER, see defaultTraceSampler
 		tp := sdktrace.NewTracerProvider(sdktrace.WithResource(res), sdktrace.WithBatcher(exp))
 		shutdowns = append(shutdowns, tp.Shutdown)
 		otel.SetTracerProvider(tp)
@@ -246,6 +270,27 @@ func startPrometheus(addr string, logger log.Logger) (sdkmetric.Reader, string, 
 	}()
 	logger.Info("serving prometheus metrics on http://%s/metrics", listener.Addr())
 	return reader, listener.Addr().String(), srv.Shutdown, nil
+}
+
+// Unlike the OpenTelemetry default (parentbased_always_on), DevLake samples a
+// share of the traces unless OTEL_TRACES_SAMPLER says otherwise: one pipeline
+// can issue hundreds of thousands of API requests, each a span, and sending all
+// of them to a collector by default is expensive. The ratio applies to root
+// spans, so a pipeline is traced completely or not at all.
+const (
+	defaultTracesSampler    = "parentbased_traceidratio"
+	defaultTracesSamplerArg = "0.1"
+)
+
+func defaultTraceSampler(logger log.Logger) {
+	sampler, samplerSet := os.LookupEnv("OTEL_TRACES_SAMPLER")
+	if !samplerSet || sampler == "" {
+		_ = os.Setenv("OTEL_TRACES_SAMPLER", defaultTracesSampler)
+		if arg, argSet := os.LookupEnv("OTEL_TRACES_SAMPLER_ARG"); !argSet || arg == "" {
+			_ = os.Setenv("OTEL_TRACES_SAMPLER_ARG", defaultTracesSamplerArg)
+		}
+	}
+	logger.Info("traces are sampled with OTEL_TRACES_SAMPLER=%s OTEL_TRACES_SAMPLER_ARG=%s", os.Getenv("OTEL_TRACES_SAMPLER"), os.Getenv("OTEL_TRACES_SAMPLER_ARG"))
 }
 
 func exportOtelSettingsToEnv(cfg config.ConfigReader) {
