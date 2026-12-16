@@ -96,6 +96,28 @@ func TestParseSignature(t *testing.T) {
 	assert.Error(t, err)
 }
 
+func TestParseCommitObjectWithInvalidUTF8Identity(t *testing.T) {
+	// git allows arbitrary bytes in the identity, 0x8b is not valid UTF-8
+	content := "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\n" +
+		"author Jane\x8b Doe <jane@example.com\x8b> 1704067200 +0000\n" +
+		"committer DevLake\xff Test <test\xc3@devlake.apache.org> 1704067200 +0000\n" +
+		"\nmessage\n"
+
+	commit, err := parseCommitObject("abc", []byte(content))
+	require.NoError(t, err)
+	assert.Equal(t, "Jane\uFFFD Doe", commit.Author.Name)
+	assert.Equal(t, "jane@example.com\uFFFD", commit.Author.Email)
+	assert.Equal(t, "DevLake\uFFFD Test", commit.Committer.Name)
+	assert.Equal(t, "test\uFFFD@devlake.apache.org", commit.Committer.Email)
+	assert.Equal(t, int64(1704067200), commit.Author.When.Unix())
+
+	// valid multi-byte UTF-8 is kept as is
+	signature, err := parseSignature("Jürgen 李 <jürgen@example.com> 1704067200 +0000")
+	require.NoError(t, err)
+	assert.Equal(t, "Jürgen 李", signature.Name)
+	assert.Equal(t, "jürgen@example.com", signature.Email)
+}
+
 func TestReadCatFileObject(t *testing.T) {
 	stream := "abc commit 5\nhello\n" + "def commit 0\n\n"
 	reader := bufio.NewReader(strings.NewReader(stream))
