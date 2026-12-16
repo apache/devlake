@@ -112,6 +112,10 @@ func Get(c *gin.Context) {
 		shared.ApiOutputError(c, errors.Default.Wrap(err, "error getting pipeline"))
 		return
 	}
+	if err = services.FillPipelinesProjectName(pipeline); err != nil {
+		shared.ApiOutputError(c, errors.Default.Wrap(err, "error getting pipeline"))
+		return
+	}
 	shared.ApiOutputSuccess(c, pipeline, http.StatusOK)
 }
 
