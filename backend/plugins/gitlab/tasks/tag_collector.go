@@ -39,6 +39,10 @@ var CollectTagMeta = plugin.SubTaskMeta{
 }
 
 func CollectApiTag(taskCtx plugin.SubTaskContext) errors.Error {
+	if skipIfFeatureDisabled(taskCtx, FeatureRepository) {
+		return nil
+	}
+	guard := newFeatureGuard(taskCtx, FeatureRepository)
 	rawDataSubTaskArgs, data := CreateRawDataSubTaskArgs(taskCtx, RAW_TAG_TABLE)
 
 	collector, err := helper.NewApiCollector(helper.ApiCollectorArgs{
@@ -49,6 +53,7 @@ func CollectApiTag(taskCtx plugin.SubTaskContext) errors.Error {
 		UrlTemplate:        "projects/{{ .Params.ProjectId }}/repository/tags",
 		Query:              GetQuery,
 		GetTotalPages:      GetTotalPagesFromResponse,
+		AfterResponse:      guard.AfterResponse,
 		ResponseParser:     GetRawMessageFromResponse,
 	})
 
@@ -56,5 +61,5 @@ func CollectApiTag(taskCtx plugin.SubTaskContext) errors.Error {
 		return err
 	}
 
-	return collector.Execute()
+	return guard.Finish(collector.Execute(), rawDataSubTaskArgs)
 }
