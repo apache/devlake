@@ -18,15 +18,11 @@ limitations under the License.
 package tasks
 
 import (
-	"reflect"
-
-	"github.com/apache/devlake/core/dal"
 	"github.com/apache/devlake/core/errors"
 	"github.com/apache/devlake/core/models/domainlayer"
 	"github.com/apache/devlake/core/models/domainlayer/didgen"
 	"github.com/apache/devlake/core/models/domainlayer/ticket"
 	"github.com/apache/devlake/core/plugin"
-	"github.com/apache/devlake/helpers/pluginhelper/api"
 	"github.com/apache/devlake/plugins/jira/models"
 )
 
@@ -40,45 +36,16 @@ var ConvertIssueCommentsMeta = plugin.SubTaskMeta{
 
 func ConvertIssueComments(taskCtx plugin.SubTaskContext) errors.Error {
 	data := taskCtx.GetData().(*JiraTaskData)
-	db := taskCtx.GetDal()
-	connectionId := data.Options.ConnectionId
-	boardId := data.Options.BoardId
-	logger := taskCtx.GetLogger()
-	logger.Info("convert issue comments")
-
-	clauses := []dal.Clause{
-		dal.Select("jic.*"),
-		dal.From("_tool_jira_issue_comments jic"),
-		dal.Join(`left join _tool_jira_board_issues jbi on (
-			jbi.connection_id = jic.connection_id
-			AND jbi.issue_id = jic.issue_id
-		)`),
-		dal.Where("jbi.connection_id = ? AND jbi.board_id = ?", connectionId, boardId),
-		dal.Orderby("jbi.connection_id, jbi.issue_id"),
-	}
-	cursor, err := db.Cursor(clauses...)
-	if err != nil {
-		return err
-	}
-	defer cursor.Close()
-
 	issueIdGen := didgen.NewDomainIdGenerator(&models.JiraIssue{})
 	accountIdGen := didgen.NewDomainIdGenerator(&models.JiraAccount{})
-
-	converter, err := api.NewDataConverter(api.DataConverterArgs{
-		RawDataSubTaskArgs: api.RawDataSubTaskArgs{
-			Ctx: taskCtx,
-			Params: JiraApiParams{
-				ConnectionId: connectionId,
-				BoardId:      boardId,
-			},
-			Table: RAW_ISSUE_COMMENT_TABLE,
-		},
-		InputRowType: reflect.TypeOf(models.JiraIssueComment{}),
-		Input:        cursor,
-		Convert: func(inputRow interface{}) ([]interface{}, errors.Error) {
-			var result []interface{}
-			issueComment := inputRow.(*models.JiraIssueComment)
+	return convertIssueChildren(issueChildConverterArgs[models.JiraIssueComment]{
+		SubtaskCtx:        taskCtx,
+		Data:              data,
+		RawTable:          RAW_ISSUE_COMMENT_TABLE,
+		ToolTable:         "_tool_jira_issue_comments",
+		DomainModel:       &ticket.IssueComment{},
+		DomainIssueColumn: "issue_id",
+		Convert: func(issueComment *models.JiraIssueComment) ([]any, errors.Error) {
 			domainIssueComment := &ticket.IssueComment{
 				DomainEntity: domainlayer.DomainEntity{
 					Id: issueIdGen.Generate(data.Options.ConnectionId, issueComment.IssueId),
@@ -91,13 +58,7 @@ func ConvertIssueComments(taskCtx plugin.SubTaskContext) errors.Error {
 			if !issueComment.Updated.IsZero() {
 				domainIssueComment.UpdatedDate = &issueComment.Updated
 			}
-			result = append(result, domainIssueComment)
-			return result, nil
+			return []any{domainIssueComment}, nil
 		},
 	})
-	if err != nil {
-		return err
-	}
-
-	return converter.Execute()
 }

@@ -18,10 +18,8 @@ limitations under the License.
 package tasks
 
 import (
-	"reflect"
 	"regexp"
 
-	"github.com/apache/devlake/core/dal"
 	"github.com/apache/devlake/core/errors"
 	"github.com/apache/devlake/core/models/domainlayer/crossdomain"
 	"github.com/apache/devlake/core/models/domainlayer/didgen"
@@ -42,11 +40,7 @@ var ConvertIssueRepoCommitsMeta = plugin.SubTaskMeta{
 // issue_commits but added a RepoUrl. This task is needed by EE group.
 func ConvertIssueRepoCommits(taskCtx plugin.SubTaskContext) errors.Error {
 	data := taskCtx.GetData().(*JiraTaskData)
-	db := taskCtx.GetDal()
 	connectionId := data.Options.ConnectionId
-	boardId := data.Options.BoardId
-	logger := taskCtx.GetLogger()
-	logger.Info("convert issue repo commits")
 	var commitRepoUrlRegex *regexp.Regexp
 	commitRepoUrlPattern := `(.*)\-\/commit`
 	commitRepoUrlRegex, err := errors.Convert01(regexp.Compile(commitRepoUrlPattern))
@@ -54,46 +48,35 @@ func ConvertIssueRepoCommits(taskCtx plugin.SubTaskContext) errors.Error {
 		return errors.Default.Wrap(err, "regexp Compile commitRepoUrlPattern failed")
 	}
 	var commitRepoUrlRegexps []*regexp.Regexp
+	var repoPatterns []string
+	var commitShaPattern string
 	if sc := data.Options.ScopeConfig; sc != nil {
+		commitShaPattern = sc.RemotelinkCommitShaPattern
 		for _, s := range sc.RemotelinkRepoPattern {
 			pattern, e := regexp.Compile(s.Regex)
 			if e != nil {
 				return errors.Convert(e)
 			}
 			commitRepoUrlRegexps = append(commitRepoUrlRegexps, pattern)
+			repoPatterns = append(repoPatterns, s.Regex)
 		}
 	}
 
-	clauses := []dal.Clause{
-		dal.Select("jic.*"),
-		dal.From("_tool_jira_issue_commits jic"),
-		dal.Join(`left join _tool_jira_board_issues jbi on (
-			jbi.connection_id = jic.connection_id
-			AND jbi.issue_id = jic.issue_id
-		)`),
-		dal.Where("jbi.connection_id = ? AND jbi.board_id = ?", connectionId, boardId),
-		dal.Orderby("jbi.connection_id, jbi.issue_id"),
-	}
-	cursor, err := db.Cursor(clauses...)
-	if err != nil {
-		return err
-	}
-	defer cursor.Close()
-
 	issueIdGenerator := didgen.NewDomainIdGenerator(&models.JiraIssue{})
-	converter, err := api.NewDataConverter(api.DataConverterArgs{
-		RawDataSubTaskArgs: api.RawDataSubTaskArgs{
-			Ctx: taskCtx,
-			Params: JiraApiParams{
-				ConnectionId: connectionId,
-				BoardId:      boardId,
-			},
-			Table: RAW_ISSUE_TABLE,
+	return convertIssueChildren(issueChildConverterArgs[models.JiraIssueCommit]{
+		SubtaskCtx:        taskCtx,
+		Data:              data,
+		RawTable:          RAW_ISSUE_TABLE,
+		ToolTable:         "_tool_jira_issue_commits",
+		DomainModel:       &crossdomain.IssueRepoCommit{},
+		DomainIssueColumn: "issue_id",
+		// The repo url patterns shape every row, and the remote link extractor derives the commit rows
+		// from both patterns without touching the issue row, so changing either must reconvert everything.
+		SubtaskConfig: map[string]any{
+			"remotelinkCommitShaPattern": commitShaPattern,
+			"remotelinkRepoPattern":      repoPatterns,
 		},
-		InputRowType: reflect.TypeOf(models.JiraIssueCommit{}),
-		Input:        cursor,
-		Convert: func(inputRow interface{}) ([]interface{}, errors.Error) {
-			issueCommit := inputRow.(*models.JiraIssueCommit)
+		Convert: func(issueCommit *models.JiraIssueCommit) ([]any, errors.Error) {
 			item := &crossdomain.IssueRepoCommit{
 				IssueId:   issueIdGenerator.Generate(connectionId, issueCommit.IssueId),
 				CommitSha: issueCommit.CommitSha,
@@ -106,12 +89,7 @@ func ConvertIssueRepoCommits(taskCtx plugin.SubTaskContext) errors.Error {
 				}
 			}
 			api.RefineIssueRepoCommit(item, commitRepoUrlRegexps, issueCommit.CommitUrl)
-			return []interface{}{item}, nil
+			return []any{item}, nil
 		},
 	})
-	if err != nil {
-		return errors.Convert(err)
-	}
-
-	return converter.Execute()
 }

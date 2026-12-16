@@ -18,14 +18,11 @@ limitations under the License.
 package tasks
 
 import (
-	"github.com/apache/devlake/core/dal"
 	"github.com/apache/devlake/core/errors"
 	"github.com/apache/devlake/core/models/domainlayer/didgen"
 	"github.com/apache/devlake/core/models/domainlayer/ticket"
 	"github.com/apache/devlake/core/plugin"
-	"github.com/apache/devlake/helpers/pluginhelper/api"
 	"github.com/apache/devlake/plugins/jira/models"
-	"reflect"
 )
 
 var ConvertSprintIssuesMeta = plugin.SubTaskMeta{
@@ -37,48 +34,24 @@ var ConvertSprintIssuesMeta = plugin.SubTaskMeta{
 }
 
 func ConvertSprintIssues(taskCtx plugin.SubTaskContext) errors.Error {
-	db := taskCtx.GetDal()
 	data := taskCtx.GetData().(*JiraTaskData)
-
-	jiraSprintIssue := &models.JiraSprintIssue{}
-	// select all issues belongs to the board
-	clauses := []dal.Clause{
-		dal.Select("*"),
-		dal.From(jiraSprintIssue),
-		dal.Where("_tool_jira_sprint_issues.connection_id = ? ", data.Options.ConnectionId),
-	}
-	cursor, err := db.Cursor(clauses...)
-	if err != nil {
-		return err
-	}
-	defer cursor.Close()
-
 	issueIdGen := didgen.NewDomainIdGenerator(&models.JiraIssue{})
 	sprintIdGen := didgen.NewDomainIdGenerator(&models.JiraSprint{})
-
-	converter, err := api.NewDataConverter(api.DataConverterArgs{
-		InputRowType: reflect.TypeOf(models.JiraSprintIssue{}),
-		Input:        cursor,
-		RawDataSubTaskArgs: api.RawDataSubTaskArgs{
-			Ctx: taskCtx,
-			Params: JiraApiParams{
-				ConnectionId: data.Options.ConnectionId,
-				BoardId:      data.Options.BoardId,
-			},
-			Table: RAW_ISSUE_TABLE,
-		},
-		Convert: func(inputRow interface{}) ([]interface{}, errors.Error) {
-			jiraSprintIssue := inputRow.(*models.JiraSprintIssue)
-			sprintIssue := &ticket.SprintIssue{
+	// Only the sprint memberships of the board's issues: every Jira sprint issue row is written
+	// by extracting an issue of some board, so the union over all boards is unchanged, while a
+	// board no longer reconverts the sprint memberships of the whole connection on every run.
+	return convertIssueChildren(issueChildConverterArgs[models.JiraSprintIssue]{
+		SubtaskCtx:        taskCtx,
+		Data:              data,
+		RawTable:          RAW_ISSUE_TABLE,
+		ToolTable:         "_tool_jira_sprint_issues",
+		DomainModel:       &ticket.SprintIssue{},
+		DomainIssueColumn: "issue_id",
+		Convert: func(jiraSprintIssue *models.JiraSprintIssue) ([]any, errors.Error) {
+			return []any{&ticket.SprintIssue{
 				SprintId: sprintIdGen.Generate(data.Options.ConnectionId, jiraSprintIssue.SprintId),
 				IssueId:  issueIdGen.Generate(data.Options.ConnectionId, jiraSprintIssue.IssueId),
-			}
-			return []interface{}{sprintIssue}, nil
+			}}, nil
 		},
 	})
-	if err != nil {
-		return err
-	}
-
-	return converter.Execute()
 }

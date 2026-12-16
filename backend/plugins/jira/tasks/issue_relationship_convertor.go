@@ -18,15 +18,10 @@ limitations under the License.
 package tasks
 
 import (
-	"reflect"
-
-	"github.com/apache/devlake/core/dal"
 	"github.com/apache/devlake/core/errors"
 	"github.com/apache/devlake/core/models/domainlayer/didgen"
 	"github.com/apache/devlake/core/models/domainlayer/ticket"
 	"github.com/apache/devlake/core/plugin"
-	helper "github.com/apache/devlake/helpers/pluginhelper/api"
-
 	"github.com/apache/devlake/plugins/jira/models"
 )
 
@@ -39,37 +34,16 @@ var ConvertIssueRelationshipsMeta = plugin.SubTaskMeta{
 }
 
 func ConvertIssueRelationships(taskCtx plugin.SubTaskContext) errors.Error {
-	db := taskCtx.GetDal()
 	data := taskCtx.GetData().(*JiraTaskData)
-
-	cursor, err := db.Cursor(
-		dal.Select("jir.*"),
-		dal.From("_tool_jira_issue_relationships jir"),
-		dal.Join(`LEFT JOIN _tool_jira_board_issues jbi
-              ON jir.connection_id = jbi.connection_id AND jir.issue_id = jbi.issue_id`),
-		dal.Where("jir.connection_id = ? AND jbi.board_id = ?", data.Options.ConnectionId, data.Options.BoardId),
-		dal.Orderby("issue_id ASC"),
-	)
-	if err != nil {
-		return err
-	}
-	defer cursor.Close()
-
 	issueIdGen := didgen.NewDomainIdGenerator(&models.JiraIssue{})
-
-	converter, err := helper.NewDataConverter(helper.DataConverterArgs{
-		RawDataSubTaskArgs: helper.RawDataSubTaskArgs{
-			Ctx: taskCtx,
-			Params: JiraApiParams{
-				ConnectionId: data.Options.ConnectionId,
-				BoardId:      data.Options.BoardId,
-			},
-			Table: RAW_ISSUE_TABLE,
-		},
-		InputRowType: reflect.TypeOf(models.JiraIssueRelationship{}),
-		Input:        cursor,
-		Convert: func(inputRow interface{}) ([]interface{}, errors.Error) {
-			issueRelationship := inputRow.(*models.JiraIssueRelationship)
+	return convertIssueChildren(issueChildConverterArgs[models.JiraIssueRelationship]{
+		SubtaskCtx:        taskCtx,
+		Data:              data,
+		RawTable:          RAW_ISSUE_TABLE,
+		ToolTable:         "_tool_jira_issue_relationships",
+		DomainModel:       &ticket.IssueRelationship{},
+		DomainIssueColumn: "source_issue_id",
+		Convert: func(issueRelationship *models.JiraIssueRelationship) ([]any, errors.Error) {
 			domainIssueRelationship := &ticket.IssueRelationship{
 				SourceIssueId: issueIdGen.Generate(issueRelationship.ConnectionId, issueRelationship.IssueId),
 			}
@@ -80,15 +54,7 @@ func ConvertIssueRelationships(taskCtx plugin.SubTaskContext) errors.Error {
 				domainIssueRelationship.TargetIssueId = issueIdGen.Generate(issueRelationship.ConnectionId, issueRelationship.OutwardIssueId)
 				domainIssueRelationship.OriginalType = issueRelationship.Outward
 			}
-
-			return []interface{}{
-				domainIssueRelationship,
-			}, nil
+			return []any{domainIssueRelationship}, nil
 		},
 	})
-	if err != nil {
-		return err
-	}
-
-	return converter.Execute()
 }

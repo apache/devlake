@@ -18,14 +18,11 @@ limitations under the License.
 package tasks
 
 import (
-	"github.com/apache/devlake/core/dal"
 	"github.com/apache/devlake/core/errors"
 	"github.com/apache/devlake/core/models/domainlayer/crossdomain"
 	"github.com/apache/devlake/core/models/domainlayer/didgen"
 	"github.com/apache/devlake/core/plugin"
-	"github.com/apache/devlake/helpers/pluginhelper/api"
 	"github.com/apache/devlake/plugins/jira/models"
-	"reflect"
 )
 
 var ConvertIssueCommitsMeta = plugin.SubTaskMeta{
@@ -38,54 +35,28 @@ var ConvertIssueCommitsMeta = plugin.SubTaskMeta{
 
 func ConvertIssueCommits(taskCtx plugin.SubTaskContext) errors.Error {
 	data := taskCtx.GetData().(*JiraTaskData)
-	db := taskCtx.GetDal()
 	connectionId := data.Options.ConnectionId
-	boardId := data.Options.BoardId
-	logger := taskCtx.GetLogger()
-	logger.Info("convert issue commits")
-
-	clauses := []dal.Clause{
-		dal.Select("jic.*"),
-		dal.From("_tool_jira_issue_commits jic"),
-		dal.Join(`left join _tool_jira_board_issues jbi on (
-			jbi.connection_id = jic.connection_id
-			AND jbi.issue_id = jic.issue_id
-		)`),
-		dal.Where("jbi.connection_id = ? AND jbi.board_id = ?", connectionId, boardId),
-		dal.Orderby("jbi.connection_id, jbi.issue_id"),
+	var commitShaPattern string
+	if sc := data.Options.ScopeConfig; sc != nil {
+		commitShaPattern = sc.RemotelinkCommitShaPattern
 	}
-	cursor, err := db.Cursor(clauses...)
-	if err != nil {
-		return err
-	}
-	defer cursor.Close()
-
 	issueIdGenerator := didgen.NewDomainIdGenerator(&models.JiraIssue{})
-	converter, err := api.NewDataConverter(api.DataConverterArgs{
-		RawDataSubTaskArgs: api.RawDataSubTaskArgs{
-			Ctx: taskCtx,
-			Params: JiraApiParams{
-				ConnectionId: connectionId,
-				BoardId:      boardId,
-			},
-			Table: RAW_ISSUE_TABLE,
-		},
-		InputRowType: reflect.TypeOf(models.JiraIssueCommit{}),
-		Input:        cursor,
-		Convert: func(inputRow interface{}) ([]interface{}, errors.Error) {
-			var result []interface{}
-			issueCommit := inputRow.(*models.JiraIssueCommit)
-			item := &crossdomain.IssueCommit{
+	return convertIssueChildren(issueChildConverterArgs[models.JiraIssueCommit]{
+		SubtaskCtx:        taskCtx,
+		Data:              data,
+		RawTable:          RAW_ISSUE_TABLE,
+		ToolTable:         "_tool_jira_issue_commits",
+		DomainModel:       &crossdomain.IssueCommit{},
+		DomainIssueColumn: "issue_id",
+		// The remote link extractor derives the commit rows from the SHA pattern without touching the
+		// issue row, and a pattern change can remove an issue's commits altogether, so changing it
+		// must reconvert everything.
+		SubtaskConfig: map[string]any{"remotelinkCommitShaPattern": commitShaPattern},
+		Convert: func(issueCommit *models.JiraIssueCommit) ([]any, errors.Error) {
+			return []any{&crossdomain.IssueCommit{
 				IssueId:   issueIdGenerator.Generate(connectionId, issueCommit.IssueId),
 				CommitSha: issueCommit.CommitSha,
-			}
-			result = append(result, item)
-			return result, nil
+			}}, nil
 		},
 	})
-	if err != nil {
-		return err
-	}
-
-	return converter.Execute()
 }

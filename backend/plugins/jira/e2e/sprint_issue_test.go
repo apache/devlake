@@ -37,6 +37,7 @@ func TestSprintIssueDataFlow(t *testing.T) {
 		},
 	}
 	dataflowTester.ImportCsvIntoTabler("./snapshot_tables/_tool_jira_sprint_issues.csv", models.JiraSprintIssue{})
+	dataflowTester.ImportCsvIntoTabler("./snapshot_tables/_tool_jira_board_issues.csv", models.JiraBoardIssue{})
 	dataflowTester.FlushTabler(ticket.SprintIssue{})
 	dataflowTester.Subtask(tasks.ConvertSprintIssuesMeta, taskData)
 

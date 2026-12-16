@@ -50,7 +50,7 @@ func (Sprint) TableName() string {
 type SprintIssue struct {
 	common.NoPKModel
 	SprintId string `gorm:"primaryKey;type:varchar(255)"`
-	IssueId  string `gorm:"primaryKey;type:varchar(255)"`
+	IssueId  string `gorm:"primaryKey;type:varchar(255);index"`
 }
 
 func (SprintIssue) TableName() string {
