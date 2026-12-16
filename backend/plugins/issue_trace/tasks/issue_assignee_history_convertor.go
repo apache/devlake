@@ -35,7 +35,6 @@ type AssigneeHistory struct {
 	UserId    string
 	IssueId   string
 	StartDate time.Time
-	EndDate   time.Time
 }
 
 // AssigneeChangelog is the changelog of issue assignee
@@ -61,6 +60,10 @@ func ConvertIssueAssigneeHistory(taskCtx plugin.SubTaskContext) errors.Error {
 	scopeIds := options.ScopeIds
 	db := taskCtx.GetDal()
 
+	run, err := beginHistoryRun(taskCtx, options, &models.IssueAssigneeHistory{})
+	if err != nil {
+		return err
+	}
 	insertor := helper.NewBatchSaveDivider(taskCtx, utils.BATCH_SIZE, "", "")
 	defer insertor.Close()
 	batchInsertor, err := insertor.ForType(reflect.TypeOf(&models.IssueAssigneeHistory{}))
@@ -68,16 +71,24 @@ func ConvertIssueAssigneeHistory(taskCtx plugin.SubTaskContext) errors.Error {
 		logger.Error(err, "Failed to create batch insert")
 		return err
 	}
+	if run.since != nil {
+		now := run.now
+		err = refreshOpenRows(taskCtx, run, "issue_assignee_history", batchInsertor, func(row *models.IssueAssigneeHistory) {
+			row.EndDate = &now
+		})
+		if err != nil {
+			return err
+		}
+	}
 	// convert issues without changelogs of assignee
-	cursorForIssuesWithoutChanglog, err := db.RawCursor(`
+	query := `
 	select
 		board_issues.board_id as _raw_data_params,
 		issues._raw_data_table as _raw_data_table,
 		issues._raw_data_id as _raw_data_id,
 		issues.id as issue_id,
 		issues.created_date as start_date,
-		issues.assignee_id as user_id,
-		now() as end_date
+		issues.assignee_id as user_id
 	from
 		issues
 		join board_issues on board_issues.issue_id = issues.id
@@ -86,8 +97,13 @@ func ConvertIssueAssigneeHistory(taskCtx plugin.SubTaskContext) errors.Error {
 	where
 		issue_changelogs.issue_id is null
 		and assignee_id != ''
-		and board_issues.board_id in ?;
-		`, scopeIds)
+		and board_issues.board_id in ?`
+	params := []interface{}{scopeIds}
+	if run.since != nil {
+		query += ` and (issues.updated_at >= ? or issues.updated_date is null)`
+		params = append(params, run.since)
+	}
+	cursorForIssuesWithoutChanglog, err := db.RawCursor(query, params...)
 	if err != nil {
 		logger.Error(err, "Failed to query issue assignee")
 		return err
@@ -106,6 +122,7 @@ func ConvertIssueAssigneeHistory(taskCtx plugin.SubTaskContext) errors.Error {
 				return nil, ctxErr
 			}
 			row := inputRow.(*AssigneeHistory)
+			now := run.now
 			err := batchInsertor.Add(&models.IssueAssigneeHistory{
 				NoPKModel: common.NoPKModel{
 					RawDataOrigin: common.RawDataOrigin{
@@ -120,7 +137,7 @@ func ConvertIssueAssigneeHistory(taskCtx plugin.SubTaskContext) errors.Error {
 				IssueId:   row.IssueId,
 				Assignee:  row.UserId,
 				StartDate: row.StartDate,
-				EndDate:   &row.EndDate,
+				EndDate:   &now,
 			})
 			if err != nil {
 				logger.Error(err, "Failed to create convertor")
@@ -155,6 +172,7 @@ func ConvertIssueAssigneeHistory(taskCtx plugin.SubTaskContext) errors.Error {
 		dal.Where("field_name = 'assignee' AND board_issues.board_id in ?", scopeIds),
 		dal.Orderby("issue_changelogs.issue_id ASC, issue_changelogs.created_date ASC"),
 	}
+	clauses = append(clauses, run.changedIssues()...)
 	cursorForIssueChangelogs, err := db.Cursor(clauses...)
 	if err != nil {
 		logger.Error(err, "Failed to query assignee changelogs")
@@ -180,7 +198,7 @@ func ConvertIssueAssigneeHistory(taskCtx plugin.SubTaskContext) errors.Error {
 			row := inputRow.(*AssigneeChangelog)
 			if row.IssueId != currentIssue {
 				if len(currentLogs) > 0 {
-					historyRows := buildActiveAssigneeHistory(currentLogs)
+					historyRows := buildActiveAssigneeHistory(currentLogs, run.now)
 					for _, row := range historyRows {
 						err := batchInsertor.Add(row)
 						if err != nil {
@@ -206,7 +224,7 @@ func ConvertIssueAssigneeHistory(taskCtx plugin.SubTaskContext) errors.Error {
 		return err
 	}
 	if len(currentLogs) > 0 {
-		historyRows := buildActiveAssigneeHistory(currentLogs)
+		historyRows := buildActiveAssigneeHistory(currentLogs, run.now)
 		for _, row := range historyRows {
 			err := batchInsertor.Add(row)
 			if err != nil {
@@ -215,10 +233,13 @@ func ConvertIssueAssigneeHistory(taskCtx plugin.SubTaskContext) errors.Error {
 			}
 		}
 	}
-	return nil
+	if err = insertor.Close(); err != nil {
+		return err
+	}
+	return run.finish()
 }
 
-func buildActiveAssigneeHistory(logs []AssigneeChangelog) []*models.IssueAssigneeHistory {
+func buildActiveAssigneeHistory(logs []AssigneeChangelog, now time.Time) []*models.IssueAssigneeHistory {
 	// prepend changelog if first line has from_assignee
 	firstLine := logs[0]
 	if firstLine.FromAssignee != "" {
@@ -234,7 +255,6 @@ func buildActiveAssigneeHistory(logs []AssigneeChangelog) []*models.IssueAssigne
 	}
 
 	result := make(map[string][]*models.IssueAssigneeHistory, 0)
-	now := time.Now()
 	for _, row := range logs {
 		removeAssignees, addAssignees := utils.ResolveMultiChangelogs(row.FromAssignee, row.ToAssignee)
 		for _, addAssignee := range addAssignees {

@@ -20,6 +20,7 @@ package tasks
 import (
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/apache/devlake/plugins/issue_trace/models"
 )
@@ -44,7 +45,7 @@ func Test_buildStatusHistoryRecords(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := buildStatusHistoryRecords(tt.args.logs); !reflect.DeepEqual(got, tt.want) {
+			if got := buildStatusHistoryRecords(tt.args.logs, time.Now()); !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("buildStatusHistoryRecords() = %v, want %v", got, tt.want)
 			}
 		})
