@@ -192,11 +192,9 @@ debt     jira/extractIssueComments  # all comments of the board
 small    jira/extractIssueFields  # field definitions
 small    jira/extractIssueType  # issue type definitions
 small    jira/extractProjects  # project definitions
-debt     jira/extractRemotelinks  # one raw row per remote link
 small    jira/extractSprintReport  # one report per sprint
 small    jira/extractSprints  # a few dozen sprints per board and year
 small    jira/extractStatus  # status definitions
-debt     jira/extractWorklogs  # all worklogs of the board
 baseline linear/Convert Comments
 baseline linear/Convert Cycles
 baseline linear/Convert Issue History
