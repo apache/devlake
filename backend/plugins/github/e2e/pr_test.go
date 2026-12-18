@@ -52,6 +52,7 @@ func TestPrDataFlow(t *testing.T) {
 
 	// verify pr extraction
 	dataflowTester.FlushTabler(&models.GithubPullRequest{})
+	dataflowTester.FlushTabler(&models.GithubPrAssignee{})
 	dataflowTester.FlushTabler(&models.GithubPrLabel{})
 	dataflowTester.FlushTabler(&models.GithubAccount{})
 	dataflowTester.FlushTabler(&models.GithubRepoAccount{})
@@ -206,6 +207,7 @@ func TestPrDataFlowWithBotFiltering(t *testing.T) {
 
 	// verify pr extraction filters bot PRs
 	dataflowTester.FlushTabler(&models.GithubPullRequest{})
+	dataflowTester.FlushTabler(&models.GithubPrAssignee{})
 	dataflowTester.FlushTabler(&models.GithubRepoAccount{})
 	dataflowTester.Subtask(tasks.ExtractApiPullRequestsMeta, taskData)
 
