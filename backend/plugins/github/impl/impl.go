@@ -91,6 +91,7 @@ func (p Github) GetTablesInfo() []dal.Tabler {
 		&models.GithubIssueLabel{},
 		&models.GithubJob{},
 		&models.GithubMilestone{},
+		&models.GithubPrAssignee{},
 		&models.GithubPrComment{},
 		&models.GithubPrCommit{},
 		&models.GithubPrIssue{},
