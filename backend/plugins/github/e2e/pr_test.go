@@ -122,6 +122,7 @@ func TestPrDataFlow(t *testing.T) {
 
 	// verify pr conversion
 	dataflowTester.FlushTabler(&code.PullRequest{})
+	dataflowTester.FlushTabler(&code.PullRequestAssignee{})
 	dataflowTester.Subtask(tasks.ConvertPullRequestsMeta, taskData)
 	dataflowTester.VerifyTable(
 		code.PullRequest{},

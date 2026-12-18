@@ -93,6 +93,7 @@ func TestGithubPrConvertorIncremental(t *testing.T) {
 
 	dataflowTester.FlushTabler(&models.GithubPullRequest{})
 	dataflowTester.FlushTabler(&code.PullRequest{})
+	dataflowTester.FlushTabler(&code.PullRequestAssignee{})
 	dataflowTester.FlushTabler(&coreModels.SubtaskState{})
 
 	// A pull request GitHub last updated in 2019 whose row DevLake rewrote after the previous
