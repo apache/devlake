@@ -17,3 +17,11 @@ limitations under the License.
 # The framework for Python plugins
 
 This code handles calls from the main Golang server code into Python plugins via IPC.
+
+## Rate limits
+
+When a request through `pydevlake.api.API` returns HTTP 429, the client retries
+the same request up to three times. It waits for the delay in seconds or the
+HTTP date given by `Retry-After`, defaulting to 60 seconds if the header is
+missing or invalid. If the last attempt is still rate limited, the plugin
+receives an `APIException` for that response.
