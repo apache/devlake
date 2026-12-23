@@ -51,7 +51,9 @@ func ConvertApiPullRequestsCommits(taskCtx plugin.SubTaskContext) errors.Error {
 		dal.From(&models.AzuredevopsPrCommit{}),
 		dal.Join(`left join _tool_azuredevops_go_pull_requests
 			on _tool_azuredevops_go_pull_requests.azuredevops_id =
-			_tool_azuredevops_go_pull_request_commits.pull_request_id`),
+			_tool_azuredevops_go_pull_request_commits.pull_request_id
+			and _tool_azuredevops_go_pull_requests.connection_id =
+			_tool_azuredevops_go_pull_request_commits.connection_id`),
 		dal.Where(`_tool_azuredevops_go_pull_requests.repository_id = ?
 			and _tool_azuredevops_go_pull_requests.connection_id = ?`,
 			data.Options.RepositoryId, data.Options.ConnectionId),

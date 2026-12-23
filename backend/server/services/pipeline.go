@@ -270,21 +270,28 @@ func GetPipelineLogsArchivePath(pipeline *models.Pipeline) (string, errors.Error
 	return archive, err
 }
 
+// pendingPipelineStatuses are the statuses of pipelines waiting in the queue
+var pendingPipelineStatuses = []string{models.TASK_CREATED, models.TASK_RERUN, models.TASK_RESUME}
+
+// dequeuePipeline picks the next runnable pipeline and marks it as running.
+//
+// It does not lock the pipeline tables. Pipelines and their tasks are created
+// and re-queued inside transactions, so this read never sees half-written
+// rows. The chosen row is claimed with SELECT ... FOR UPDATE, and its status
+// is checked again under that lock, so a pipeline that was cancelled or claimed
+// by another DevLake instance in the meantime is skipped. Table locks used to
+// block every running task's progress update on _devlake_pipelines while the
+// queue was polled, which got worse as PIPELINE_MAX_PARALLEL grew.
 func dequeuePipeline(runningParallelLabels []string) (pipeline *models.Pipeline, err errors.Error) {
 	txHelper := dbhelper.NewTxHelper(basicRes, &err)
 	defer txHelper.End()
 	tx := txHelper.Begin()
-	// mysql read lock, not sure if it works for postgresql
-	errors.Must(tx.LockTables(dal.LockTables{
-		{Table: "_devlake_pipelines", Exclusive: false},
-		{Table: "_devlake_pipeline_labels", Exclusive: false},
-	}))
 	// prepare query to find an appropriate pipeline to execute
 	pipeline = &models.Pipeline{}
 	// 1. find out the current highest priority in the queue
 	top_priority := 0
 	var top_priorities []int
-	where_status := dal.Where("status IN ?", []string{models.TASK_CREATED, models.TASK_RERUN, models.TASK_RESUME})
+	where_status := dal.Where("status IN ?", pendingPipelineStatuses)
 	err = tx.Pluck("priority", &top_priorities, dal.From(pipeline), where_status, dal.Orderby("priority DESC"), dal.Limit(1))
 	if err != nil {
 		panic(err)
@@ -310,13 +317,21 @@ func dequeuePipeline(runningParallelLabels []string) (pipeline *models.Pipeline,
 		dal.Limit(1),
 	)
 	if err == nil {
-		// mark the pipeline running, now we want a write lock
+		// 3. claim it: lock the row and make sure it is still waiting
+		claimed := &models.Pipeline{}
+		err = tx.First(claimed,
+			dal.Select("id"),
+			dal.Where("id = ? AND status IN ?", pipeline.ID, pendingPipelineStatuses),
+			dal.Lock(true, false),
+		)
+	}
+	if err == nil {
+		// mark the pipeline running
 		if pipeline.BeganAt == nil {
 			now := time.Now()
 			pipeline.BeganAt = &now
 			globalPipelineLog.Info("resumed pipeline #%d", pipeline.ID)
 		}
-		errors.Must(tx.LockTables(dal.LockTables{{Table: "_devlake_pipelines", Exclusive: true}}))
 		err = tx.UpdateColumns(&models.Pipeline{}, []dal.DalSet{
 			{ColumnName: "status", Value: models.TASK_RUNNING},
 			{ColumnName: "message", Value: ""},
@@ -344,7 +359,6 @@ func RunPipelineInQueue(pipelineMaxParallel int64) {
 	sema := semaphore.NewWeighted(pipelineMaxParallel)
 	runningParallelLabels := []string{}
 	var runningParallelLabelLock sync.Mutex
-	var err error
 	for {
 		// start goroutine when sema lock ready and pipeline exist.
 		// to avoid read old pipeline, acquire lock before read exist pipeline
@@ -352,15 +366,19 @@ func RunPipelineInQueue(pipelineMaxParallel int64) {
 		globalPipelineLog.Info("get lock and wait next pipeline")
 		var dbPipeline *models.Pipeline
 		for {
-			dbPipeline, err = dequeuePipeline(runningParallelLabels)
-			if err == nil && dbPipeline != nil {
+			// pass a copy: finishing pipelines modify runningParallelLabels concurrently
+			runningParallelLabelLock.Lock()
+			excludedLabels := slices.Clone(runningParallelLabels)
+			runningParallelLabelLock.Unlock()
+			var dequeueErr errors.Error
+			dbPipeline, dequeueErr = dequeuePipeline(excludedLabels)
+			if dequeueErr == nil && dbPipeline != nil {
 				break
 			}
 			time.Sleep(time.Second)
 		}
 
-		err = fillPipelineDetail(dbPipeline)
-		if err != nil {
+		if err := fillPipelineDetail(dbPipeline); err != nil {
 			panic(err)
 		}
 		// add pipelineParallelLabels to runningParallelLabels
@@ -372,6 +390,7 @@ func RunPipelineInQueue(pipelineMaxParallel int64) {
 		}
 		runningParallelLabelLock.Lock()
 		runningParallelLabels = append(runningParallelLabels, pipelineParallelLabels...)
+		globalPipelineLog.Info("run pipeline, %d, now running runningParallelLabels are %s", dbPipeline.ID, runningParallelLabels)
 		runningParallelLabelLock.Unlock()
 
 		go func(pipelineId uint64, parallelLabels []string) {
@@ -379,17 +398,14 @@ func RunPipelineInQueue(pipelineMaxParallel int64) {
 			defer func() {
 				runningParallelLabelLock.Lock()
 				runningParallelLabels = utils.SliceRemove(runningParallelLabels, parallelLabels...)
-				runningParallelLabelLock.Unlock()
 				globalPipelineLog.Info("finish pipeline #%d, now runningParallelLabels is %s", pipelineId, runningParallelLabels)
+				runningParallelLabelLock.Unlock()
 			}()
-			globalPipelineLog.Info("run pipeline, %d, now running runningParallelLabels are %s", pipelineId, runningParallelLabels)
 			// Notify that the pipeline has started
-			err = NotifyExternal(pipelineId)
-			if err != nil {
+			if err := NotifyExternal(pipelineId); err != nil {
 				globalPipelineLog.Error(err, "failed to send pipeline started notification for pipeline #%d", pipelineId)
 			}
-			err = runPipeline(pipelineId)
-			if err != nil {
+			if err := runPipeline(pipelineId); err != nil {
 				globalPipelineLog.Error(err, "failed to run pipeline %d", pipelineId)
 			}
 		}(dbPipeline.ID, pipelineParallelLabels)

@@ -37,23 +37,22 @@ var ExtractWorklogsMeta = plugin.SubTaskMeta{
 
 func ExtractWorklogs(taskCtx plugin.SubTaskContext) errors.Error {
 	data := taskCtx.GetData().(*JiraTaskData)
-	extractor, err := api.NewApiExtractor(api.ApiExtractorArgs{
-		RawDataSubTaskArgs: api.RawDataSubTaskArgs{
-			Ctx: taskCtx,
+	// Incremental: the worklog collector only appends rows for issues updated
+	// since its last run, so re-extracting every raw row on each run makes the
+	// extractor slower with every run. Only rows added since the last
+	// successful extraction are processed; a full sync still processes all.
+	extractor, err := api.NewStatefulApiExtractor(&api.StatefulApiExtractorArgs[apiv2models.Worklog]{
+		SubtaskCommonArgs: &api.SubtaskCommonArgs{
+			SubTaskContext: taskCtx,
+			Table:          RAW_WORKLOGS_TABLE,
 			Params: JiraApiParams{
 				ConnectionId: data.Options.ConnectionId,
 				BoardId:      data.Options.BoardId,
 			},
-			Table: RAW_WORKLOGS_TABLE,
 		},
-		Extract: func(row *api.RawData) ([]interface{}, errors.Error) {
+		Extract: func(worklog *apiv2models.Worklog, row *api.RawData) ([]interface{}, errors.Error) {
 			var input apiv2models.Input
 			err := errors.Convert(json.Unmarshal(row.Input, &input))
-			if err != nil {
-				return nil, err
-			}
-			var worklog apiv2models.Worklog
-			err = errors.Convert(json.Unmarshal(row.Data, &worklog))
 			if err != nil {
 				return nil, err
 			}
