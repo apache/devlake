@@ -63,5 +63,6 @@ func All() []plugin.MigrationScript {
 		new(addJiraOAuth20260907),
 		new(convertScopeConfigByteaToJson20261118),
 		new(widenConnectionTokenToText),
+		new(addUpdatedAtIndexes20261223),
 	}
 }

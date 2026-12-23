@@ -65,20 +65,32 @@ func convertIssueChildren[T any](args issueChildConverterArgs[T]) errors.Error {
 	connectionId := args.Data.Options.ConnectionId
 	boardId := args.Data.Options.BoardId
 
-	converter, err := api.NewStatefulDataConverter(&api.StatefulDataConverterArgs[T]{
-		SubtaskCommonArgs: &api.SubtaskCommonArgs{
-			SubTaskContext: args.SubtaskCtx,
-			Table:          args.RawTable,
-			Params: JiraApiParams{
-				ConnectionId: connectionId,
-				BoardId:      boardId,
-			},
-			SubtaskConfig: args.SubtaskConfig,
+	commonArgs := &api.SubtaskCommonArgs{
+		SubTaskContext: args.SubtaskCtx,
+		Table:          args.RawTable,
+		Params: JiraApiParams{
+			ConnectionId: connectionId,
+			BoardId:      boardId,
 		},
+		SubtaskConfig: args.SubtaskConfig,
+	}
+	converter, err := api.NewStatefulDataConverter(&api.StatefulDataConverterArgs[T]{
+		SubtaskCommonArgs: commonArgs,
 		Input: func(stateManager *api.SubtaskStateManager) (dal.Rows, errors.Error) {
 			var since *time.Time
 			if stateManager.IsIncremental() {
 				since = stateManager.GetSince()
+			} else {
+				// A full sync also drops every domain row this board wrote before, including those of
+				// issues that have left the board since. The batch saver does the same, but only once
+				// the first row is saved, so a board without any child row left would keep them. The
+				// domain rows carry the raw origin of their tool row, which for issue commits is the
+				// remote link or development panel table, so any Jira raw table of the board matches.
+				err := db.Delete(args.DomainModel, dal.Where("_raw_data_table LIKE ? AND _raw_data_params = ?",
+					"_raw_jira_%", commonArgs.GetRawDataParams()))
+				if err != nil {
+					return nil, err
+				}
 			}
 			// Replace, not merge: drop the domain rows of every issue about to be converted. The
 			// raw-origin based delete of a full sync alone misses rows whose tool row came from

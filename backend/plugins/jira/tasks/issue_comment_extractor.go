@@ -42,35 +42,29 @@ func ExtractIssueComments(taskCtx plugin.SubTaskContext) errors.Error {
 		return nil
 	}
 	connectionId := data.Options.ConnectionId
-	extractor, err := api.NewApiExtractor(api.ApiExtractorArgs{
-		RawDataSubTaskArgs: api.RawDataSubTaskArgs{
-			Ctx: taskCtx,
+	// Incremental: the comment collector only appends rows for issues updated since its last run.
+	// Re-extracting every raw row on each run rewrote every comment tool row, which also made the
+	// incremental comment convertor convert every comment again. Only rows added since the last
+	// successful extraction are processed; a full sync still processes all of them.
+	extractor, err := api.NewStatefulApiExtractor(&api.StatefulApiExtractorArgs[apiv2models.Comment]{
+		SubtaskCommonArgs: &api.SubtaskCommonArgs{
+			SubTaskContext: taskCtx,
+			Table:          RAW_ISSUE_COMMENT_TABLE,
 			Params: JiraApiParams{
 				ConnectionId: data.Options.ConnectionId,
 				BoardId:      data.Options.BoardId,
 			},
-			Table: RAW_ISSUE_COMMENT_TABLE,
 		},
-		Extract: func(row *api.RawData) ([]interface{}, errors.Error) {
-			// process input
+		Extract: func(comment *apiv2models.Comment, row *api.RawData) ([]interface{}, errors.Error) {
 			var input apiv2models.Input
 			err := errors.Convert(json.Unmarshal(row.Input, &input))
 			if err != nil {
 				return nil, err
 			}
-			var comment apiv2models.Comment
-			err = errors.Convert(json.Unmarshal(row.Data, &comment))
-			if err != nil {
-				return nil, err
-			}
-			// prepare output
-			var result []interface{}
 			c := comment.ToToolLayer(connectionId, input.IssueId, &input.UpdateTime)
 			// this is crucial for incremental update
 			c.IssueUpdated = &input.UpdateTime
-			// collect comment
-			result = append(result, c)
-			return result, nil
+			return []interface{}{c}, nil
 		},
 	})
 

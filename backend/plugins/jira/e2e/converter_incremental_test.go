@@ -127,6 +127,56 @@ func TestIssueChildConvertersIncremental(t *testing.T) {
 	assert.Equal(t, []string{"1:keep", "1:new", "3:late", "3:stay", "3:unseen"}, domainLabels(t, dataflowTester))
 }
 
+// TestIssueChildConvertersFullSyncDropsIssuesThatLeftTheBoard checks that a full sync removes the
+// domain rows of issues that are no longer on the board, also when no child row is left to convert.
+func TestIssueChildConvertersFullSyncDropsIssuesThatLeftTheBoard(t *testing.T) {
+	var jira impl.Jira
+	dataflowTester := e2ehelper.NewDataFlowTester(t, "jira", jira)
+	taskData := &tasks.JiraTaskData{
+		Options: &tasks.JiraOptions{ConnectionId: incConnectionId, BoardId: incBoardId},
+	}
+	dataflowTester.FlushTabler(&coremodels.SubtaskState{})
+	dataflowTester.FlushTabler(&models.JiraIssue{})
+	dataflowTester.FlushTabler(&models.JiraBoardIssue{})
+	dataflowTester.FlushTabler(&models.JiraIssueLabel{})
+	dataflowTester.FlushTabler(&models.JiraIssueCommit{})
+	dataflowTester.FlushTabler(&ticket.IssueLabel{})
+	dataflowTester.FlushTabler(&crossdomain.IssueCommit{})
+
+	db := dataflowTester.Db
+	lastWeek := time.Now().Add(-7 * 24 * time.Hour)
+	for _, issueId := range []uint64{issueChanged, issueUntouched} {
+		require.NoError(t, db.Create(&models.JiraBoardIssue{ConnectionId: incConnectionId, BoardId: incBoardId, IssueId: issueId}).Error)
+		require.NoError(t, db.Create(&models.JiraIssue{
+			ConnectionId: incConnectionId, IssueId: issueId, Created: lastWeek, Updated: lastWeek,
+			NoPKModel: common.NoPKModel{CreatedAt: lastWeek, UpdatedAt: lastWeek},
+		}).Error)
+	}
+	addLabels(t, dataflowTester, issueUntouched, "moved")
+	batchSave(t, dataflowTester, &models.JiraIssueCommit{
+		ConnectionId: incConnectionId, IssueId: issueUntouched, CommitSha: "0123456789abcdef0123456789abcdef01234567",
+		NoPKModel: common.NoPKModel{RawDataOrigin: remotelinkRawOrigin()},
+	})
+	countCommits := func() int64 {
+		var n int64
+		require.NoError(t, db.Model(&crossdomain.IssueCommit{}).Count(&n).Error)
+		return n
+	}
+	dataflowTester.Subtask(tasks.ConvertIssueLabelsMeta, taskData)
+	dataflowTester.Subtask(tasks.ConvertIssueCommitsMeta, taskData)
+	require.Equal(t, []string{"3:moved"}, domainLabels(t, dataflowTester))
+	require.Equal(t, int64(1), countCommits())
+
+	// The issue moves to another board. A full collection rebuilds the board's issue list; the
+	// issue's own rows stay in the tool layer, since another board may still list it.
+	require.NoError(t, db.Where("connection_id = ? AND board_id = ? AND issue_id = ?", incConnectionId, incBoardId, issueUntouched).
+		Delete(&models.JiraBoardIssue{}).Error)
+	dataflowTester.Subtask(tasks.ConvertIssueLabelsMeta, taskData)
+	dataflowTester.Subtask(tasks.ConvertIssueCommitsMeta, taskData)
+	assert.Empty(t, domainLabels(t, dataflowTester), "a full sync drops the labels this board wrote for an issue it no longer has")
+	assert.Zero(t, countCommits(), "also for issue commits, whose rows come from the remote link raw table")
+}
+
 // TestIssueCommitConvertersShaPatternChange checks that changing the commit SHA pattern makes the
 // next run of both commit converters a full sync. With a new pattern the remote link extractor may
 // find no commit for an issue at all, so no tool row shows the change.
@@ -162,6 +212,7 @@ func TestIssueCommitConvertersShaPatternChange(t *testing.T) {
 				ConnectionId: incConnectionId, IssueId: issueUntouched,
 				CommitSha: "0123456789abcdef0123456789abcdef01234567",
 				CommitUrl: "https://git.example.com/group/project/-/commit/0123456789abcdef0123456789abcdef01234567",
+				NoPKModel: common.NoPKModel{RawDataOrigin: remotelinkRawOrigin()},
 			})
 			count := func() int64 {
 				var n int64
@@ -206,6 +257,7 @@ func TestIssueRepoCommitConverterConfigChange(t *testing.T) {
 	require.NoError(t, db.Create(&models.JiraIssueCommit{
 		ConnectionId: incConnectionId, IssueId: issueUntouched,
 		CommitSha: "0123456789abcdef0123456789abcdef01234567", CommitUrl: commitUrl,
+		NoPKModel: common.NoPKModel{RawDataOrigin: remotelinkRawOrigin()},
 	}).Error)
 
 	repoUrl := func() string {
@@ -217,9 +269,11 @@ func TestIssueRepoCommitConverterConfigChange(t *testing.T) {
 	runSubtaskKeepingState(t, dataflowTester, tasks.ConvertIssueRepoCommitsMeta, taskData)
 	assert.Equal(t, "https://git.example.com/group/project/", repoUrl())
 
-	// nothing changed: an incremental run keeps the row as it is
+	// Nothing changed: an incremental run must not convert the issue again. The marker proves it:
+	// a convertor that converts everything on every run (as before this change) overwrites it.
+	require.NoError(t, db.Model(&crossdomain.IssueRepoCommit{}).Where("1 = 1").Update("repo_url", "not converted again").Error)
 	runSubtaskKeepingState(t, dataflowTester, tasks.ConvertIssueRepoCommitsMeta, taskData)
-	assert.Equal(t, "https://git.example.com/group/project/", repoUrl())
+	assert.Equal(t, "not converted again", repoUrl())
 
 	// a new repo pattern applies to every row, so the issue is converted again although it did not change
 	scopeConfig.RemotelinkRepoPattern = []models.CommitUrlPattern{
@@ -259,7 +313,8 @@ func addLabels(t *testing.T, dataflowTester *e2ehelper.DataFlowTester, issueId u
 	t.Helper()
 	rows := make([]*models.JiraIssueLabel, 0, len(labels))
 	for _, label := range labels {
-		rows = append(rows, &models.JiraIssueLabel{ConnectionId: incConnectionId, IssueId: issueId, LabelName: label})
+		rows = append(rows, &models.JiraIssueLabel{ConnectionId: incConnectionId, IssueId: issueId, LabelName: label,
+			NoPKModel: common.NoPKModel{RawDataOrigin: issueRawOrigin()}})
 	}
 	batchSave(t, dataflowTester, rows...)
 }
@@ -268,7 +323,8 @@ func addSprintIssues(t *testing.T, dataflowTester *e2ehelper.DataFlowTester, spr
 	t.Helper()
 	rows := make([]*models.JiraSprintIssue, 0, len(issueIds))
 	for _, issueId := range issueIds {
-		rows = append(rows, &models.JiraSprintIssue{ConnectionId: incConnectionId, SprintId: sprintId, IssueId: issueId})
+		rows = append(rows, &models.JiraSprintIssue{ConnectionId: incConnectionId, SprintId: sprintId, IssueId: issueId,
+			NoPKModel: common.NoPKModel{RawDataOrigin: issueRawOrigin()}})
 	}
 	batchSave(t, dataflowTester, rows...)
 }
@@ -306,4 +362,22 @@ func jiraIssueSuffix(domainId string) string {
 		}
 	}
 	return domainId
+}
+
+// issueRawOrigin is the raw data origin the issue extractor gives the board's labels and sprint issues.
+func issueRawOrigin() common.RawDataOrigin {
+	return common.RawDataOrigin{
+		RawDataTable:  "_raw_" + tasks.RAW_ISSUE_TABLE,
+		RawDataParams: (&api.SubtaskCommonArgs{Params: tasks.JiraApiParams{ConnectionId: incConnectionId, BoardId: incBoardId}}).GetRawDataParams(),
+		RawDataId:     1,
+	}
+}
+
+// remotelinkRawOrigin is the raw data origin the remote link extractor gives the board's issue commits.
+func remotelinkRawOrigin() common.RawDataOrigin {
+	return common.RawDataOrigin{
+		RawDataTable:  "_raw_" + tasks.RAW_REMOTELINK_TABLE,
+		RawDataParams: (&api.SubtaskCommonArgs{Params: tasks.JiraApiParams{ConnectionId: incConnectionId, BoardId: incBoardId}}).GetRawDataParams(),
+		RawDataId:     1,
+	}
 }
