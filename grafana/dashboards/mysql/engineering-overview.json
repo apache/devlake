@@ -1277,6 +1277,7 @@
     },
     {
       "datasource": {"type": "mysql", "uid": "devlake-mysql-api"},
+      "description": "Share of the PRs created in the selected month that are not linked to any issue. Lower is better.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1390,6 +1391,7 @@
     },
     {
       "datasource": {"type": "mysql", "uid": "devlake-mysql-api"},
+      "description": "Share of the PRs created in each month that are not linked to any issue. Lower is better.",
       "fieldConfig": {
         "defaults": {
           "color": {
