@@ -47,8 +47,8 @@ const (
 )
 
 // TestGithubGraphqlPrExtractorIncremental checks that an incremental run of "Extract Pull
-// Requests" reads only the raw rows added since the previous run, replaces the labels of a
-// pull request it extracts again, and leaves the other pull requests alone.
+// Requests" reads only the raw rows added since the previous run, replaces the labels and
+// assignees of a pull request it extracts again, and leaves the other pull requests alone.
 func TestGithubGraphqlPrExtractorIncremental(t *testing.T) {
 	dataflowTester, taskData := newIncrementalExtractorTester(t, &models.GithubScopeConfig{
 		PrType:      "^type/",
@@ -59,15 +59,15 @@ func TestGithubGraphqlPrExtractorIncremental(t *testing.T) {
 		updatedPr   = 1001
 	)
 	for _, table := range []schema.Tabler{
-		&models.GithubPullRequest{}, &models.GithubPrLabel{}, &models.GithubPrReview{}, &models.GithubReviewer{},
+		&models.GithubPullRequest{}, &models.GithubPrLabel{}, &models.GithubPrAssignee{}, &models.GithubPrReview{}, &models.GithubReviewer{},
 		&models.GithubPrCommit{}, &models.GithubCommit{}, &models.GithubRepoAccount{},
 	} {
 		dataflowTester.FlushTabler(table)
 	}
 	dataflowTester.FlushRawTable(rawGraphqlPrsTable)
 	created := time.Date(2026, 11, 1, 8, 0, 0, 0, time.UTC)
-	appendRawRow(t, dataflowTester, rawGraphqlPrsTable, rawPr(updatedPr, "OPEN", created, "type/bug", "component/api"))
-	appendRawRow(t, dataflowTester, rawGraphqlPrsTable, rawPr(unchangedPr, "MERGED", created, "type/feature"))
+	appendRawRow(t, dataflowTester, rawGraphqlPrsTable, rawPr(updatedPr, "OPEN", created, []int{31, 32}, "type/bug", "component/api"))
+	appendRawRow(t, dataflowTester, rawGraphqlPrsTable, rawPr(unchangedPr, "MERGED", created, []int{31}, "type/feature"))
 
 	// no stored state, so the first run extracts every raw row
 	runSubtaskKeepingState(t, dataflowTester, githubGraphQLTasks.ExtractPrsMeta, taskData, false)
@@ -76,9 +76,10 @@ func TestGithubGraphqlPrExtractorIncremental(t *testing.T) {
 	assert.Equal(t, "type/bug", firstRun[updatedPr].Type)
 	assert.Equal(t, "component/api", firstRun[updatedPr].Component)
 	assert.Equal(t, []string{"component/api", "type/bug"}, githubPrLabels(t, dataflowTester, updatedPr))
+	assert.Equal(t, []int{31, 32}, githubPrAssignees(t, dataflowTester, updatedPr))
 
-	// the collector adds a raw row for the pull request that was relabelled and merged after the first run
-	appendRawRow(t, dataflowTester, rawGraphqlPrsTable, rawPr(updatedPr, "MERGED", created.Add(time.Hour), "type/feature"))
+	// the collector adds a raw row for the pull request that was relabelled, reassigned and merged after the first run
+	appendRawRow(t, dataflowTester, rawGraphqlPrsTable, rawPr(updatedPr, "MERGED", created.Add(time.Hour), []int{33}, "type/feature"))
 	runSubtaskKeepingState(t, dataflowTester, githubGraphQLTasks.ExtractPrsMeta, taskData, false)
 	incrementalRun := githubPrs(t, dataflowTester)
 	require.Len(t, incrementalRun, 2)
@@ -86,7 +87,9 @@ func TestGithubGraphqlPrExtractorIncremental(t *testing.T) {
 	assert.Equal(t, "type/feature", incrementalRun[updatedPr].Type)
 	assert.Empty(t, incrementalRun[updatedPr].Component)
 	assert.Equal(t, []string{"type/feature"}, githubPrLabels(t, dataflowTester, updatedPr), "the labels it lost must go")
+	assert.Equal(t, []int{33}, githubPrAssignees(t, dataflowTester, updatedPr), "the assignees it lost must go")
 	assert.Equal(t, []string{"type/feature"}, githubPrLabels(t, dataflowTester, unchangedPr))
+	assert.Equal(t, []int{31}, githubPrAssignees(t, dataflowTester, unchangedPr))
 	assert.Equal(t, firstRun[unchangedPr].UpdatedAt, incrementalRun[unchangedPr].UpdatedAt,
 		"an incremental run must not write the other pull request again")
 
@@ -287,7 +290,7 @@ func appendRawRow(t *testing.T, dataflowTester *e2ehelper.DataFlowTester, rawTab
 	time.Sleep(20 * time.Millisecond)
 }
 
-func rawPr(databaseId int, state string, updatedAt time.Time, labels ...string) *githubGraphQLTasks.GraphqlQueryPr {
+func rawPr(databaseId int, state string, updatedAt time.Time, assignees []int, labels ...string) *githubGraphQLTasks.GraphqlQueryPr {
 	pr := &githubGraphQLTasks.GraphqlQueryPr{
 		DatabaseId: databaseId,
 		Number:     databaseId - 1000,
@@ -295,6 +298,12 @@ func rawPr(databaseId int, state string, updatedAt time.Time, labels ...string) 
 		Title:      "pull request",
 		CreatedAt:  time.Date(2026, 10, 30, 8, 0, 0, 0, time.UTC),
 		UpdatedAt:  updatedAt,
+	}
+	for _, assignee := range assignees {
+		account := githubGraphQLTasks.GraphqlInlineAccountQuery{}
+		account.Id = assignee
+		account.Login = "assignee"
+		pr.Assignees.Assignees = append(pr.Assignees.Assignees, account)
 	}
 	for _, label := range labels {
 		pr.Labels.Nodes = append(pr.Labels.Nodes, struct {
@@ -369,6 +378,14 @@ func githubPrLabels(t *testing.T, dataflowTester *e2ehelper.DataFlowTester, pull
 	require.NoError(t, dataflowTester.Db.Model(&models.GithubPrLabel{}).Where("pull_id = ?", pullId).Pluck("label_name", &labels).Error)
 	sort.Strings(labels)
 	return labels
+}
+
+func githubPrAssignees(t *testing.T, dataflowTester *e2ehelper.DataFlowTester, pullRequestId int) []int {
+	t.Helper()
+	var assignees []int
+	require.NoError(t, dataflowTester.Db.Model(&models.GithubPrAssignee{}).Where("pull_request_id = ?", pullRequestId).Pluck("account_id", &assignees).Error)
+	sort.Ints(assignees)
+	return assignees
 }
 
 func githubIssues(t *testing.T, dataflowTester *e2ehelper.DataFlowTester) map[int]models.GithubIssue {

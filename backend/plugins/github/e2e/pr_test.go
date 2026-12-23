@@ -52,6 +52,7 @@ func TestPrDataFlow(t *testing.T) {
 
 	// verify pr extraction
 	dataflowTester.FlushTabler(&models.GithubPullRequest{})
+	dataflowTester.FlushTabler(&models.GithubPrAssignee{})
 	dataflowTester.FlushTabler(&models.GithubPrLabel{})
 	dataflowTester.FlushTabler(&models.GithubAccount{})
 	dataflowTester.FlushTabler(&models.GithubRepoAccount{})
@@ -105,6 +106,22 @@ func TestPrDataFlow(t *testing.T) {
 	)
 
 	dataflowTester.VerifyTable(
+		models.GithubPrAssignee{},
+		"./snapshot_tables/_tool_github_pull_request_assignees.csv",
+		[]string{
+			"connection_id",
+			"pull_request_id",
+			"account_id",
+			"repo_id",
+			"username",
+			"_raw_data_params",
+			"_raw_data_table",
+			"_raw_data_id",
+			"_raw_data_remark",
+		},
+	)
+
+	dataflowTester.VerifyTable(
 		models.GithubRepoAccount{},
 		"./snapshot_tables/_tool_github_accounts_in_pr.csv",
 		[]string{
@@ -121,6 +138,7 @@ func TestPrDataFlow(t *testing.T) {
 
 	// verify pr conversion
 	dataflowTester.FlushTabler(&code.PullRequest{})
+	dataflowTester.FlushTabler(&code.PullRequestAssignee{})
 	dataflowTester.Subtask(tasks.ConvertPullRequestsMeta, taskData)
 	dataflowTester.VerifyTable(
 		code.PullRequest{},
@@ -151,6 +169,23 @@ func TestPrDataFlow(t *testing.T) {
 			"additions",
 			"deletions",
 			"is_draft",
+			"_raw_data_params",
+			"_raw_data_table",
+			"_raw_data_id",
+			"_raw_data_remark",
+		},
+	)
+
+	// verify assignee conversion
+	dataflowTester.Subtask(tasks.ConvertPullRequestAssigneesMeta, taskData)
+	dataflowTester.VerifyTable(
+		code.PullRequestAssignee{},
+		"./snapshot_tables/pull_request_assignees.csv",
+		[]string{
+			"pull_request_id",
+			"assignee_id",
+			"name",
+			"user_name",
 			"_raw_data_params",
 			"_raw_data_table",
 			"_raw_data_id",
@@ -206,6 +241,7 @@ func TestPrDataFlowWithBotFiltering(t *testing.T) {
 
 	// verify pr extraction filters bot PRs
 	dataflowTester.FlushTabler(&models.GithubPullRequest{})
+	dataflowTester.FlushTabler(&models.GithubPrAssignee{})
 	dataflowTester.FlushTabler(&models.GithubRepoAccount{})
 	dataflowTester.Subtask(tasks.ExtractApiPullRequestsMeta, taskData)
 
