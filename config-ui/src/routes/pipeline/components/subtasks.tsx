@@ -20,9 +20,7 @@ import { useMemo } from 'react';
 import { Table, Typography } from 'antd';
 import { sortBy } from 'lodash';
 
-import API from '@/api';
 import type { SubtaskDetail } from '@/api/pipeline/types';
-import { useAutoRefresh } from '@/hooks';
 import { IPipelineStatus } from '@/types';
 import { formatTime } from '@/utils';
 
@@ -30,8 +28,9 @@ import { PipelineStatus } from './status';
 import { formatElapsed } from './duration';
 
 interface Props {
-  pipelineId: ID;
-  taskId: ID;
+  // undefined while loading
+  details?: SubtaskDetail[];
+  // the task can't make progress any more: it, or its pipeline, is finished
   taskFinished: boolean;
 }
 
@@ -51,19 +50,10 @@ const subtaskStatus = (subtask: SubtaskDetail, taskFinished: boolean) => {
   }
 };
 
-export const PipelineSubtasks = ({ pipelineId, taskId, taskFinished }: Props) => {
-  // GET /pipelines/:id/subtasks returns all tasks of the pipeline, so only poll
-  // while the task we show is still running.
-  const { data } = useAutoRefresh(() => API.pipeline.subTasks(pipelineId), [pipelineId, taskFinished], {
-    cancel: () => taskFinished,
-  });
+export const PipelineSubtasks = ({ details, taskFinished }: Props) => {
+  const subtasks = useMemo(() => sortBy(details ?? [], ['number', 'id']), [details]);
 
-  const subtasks = useMemo(() => {
-    const task = data?.subtasks?.find((it) => String(it.id) === String(taskId));
-    return sortBy(task?.subtaskDetails ?? [], ['number', 'id']);
-  }, [data, taskId]);
-
-  if (data && !subtasks.length) {
+  if (details && !subtasks.length) {
     return (
       <Typography.Text type="secondary">
         No subtask details recorded for this task yet. Some plugins (org, dora, refdiff) do not record them.
@@ -75,7 +65,7 @@ export const PipelineSubtasks = ({ pipelineId, taskId, taskFinished }: Props) =>
     <Table
       rowKey="id"
       size="small"
-      loading={!data}
+      loading={!details}
       pagination={false}
       dataSource={subtasks}
       columns={[

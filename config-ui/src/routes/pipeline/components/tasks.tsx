@@ -22,8 +22,7 @@ import { Button, Collapse, Space, Table, Tooltip, Typography } from 'antd';
 import { groupBy, maxBy, minBy, sortBy } from 'lodash';
 
 import API from '@/api';
-import { Loading } from '@/components';
-import { useAutoRefresh } from '@/hooks';
+import type { SubTasksRes } from '@/api/pipeline/types';
 import { IPipeline, ITask, IPipelineStatus } from '@/types';
 import { formatTime, operator } from '@/utils';
 
@@ -35,9 +34,13 @@ import { PipelineSubtasks } from './subtasks';
 import { getTaskName } from './task-name';
 
 interface Props {
-  id: ID;
-  // bump to reload immediately, e.g. after the pipeline was re-run elsewhere on the page
-  version?: number;
+  pipeline: IPipeline;
+  tasks: ITask[];
+  // subtasks of all tasks, undefined while not loaded
+  subtasks?: SubTasksRes['subtasks'];
+  expandedKeys: React.Key[];
+  onExpandedChange: (keys: React.Key[]) => void;
+  // called after a task was re-run, to reload the pipeline
   onChange?: () => void;
 }
 
@@ -76,43 +79,21 @@ const TaskRetry = ({ task, onChange }: { task: ITask; onChange?: () => void }) =
   );
 };
 
-export const PipelineTasks = ({ id, version = 0, onChange }: Props) => {
-  const [localVersion, setLocalVersion] = useState(0);
-
-  // The pipeline status decides when to stop polling and whether tasks can be
-  // retried: tasks of later stages stay "created" forever once a pipeline failed.
-  const { data: res } = useAutoRefresh<{ pipeline: IPipeline; tasks: ITask[] }>(
-    async () => {
-      const [pipeline, taskRes] = await Promise.all([API.pipeline.get(id), API.pipeline.tasks(id)]);
-      return { pipeline, tasks: taskRes.tasks };
-    },
-    [id, version, localVersion],
-    {
-      cancel: (res) => !!(res && isPipelineFinished(res.pipeline.status)),
-    },
-  );
-  const data = res?.tasks;
-
+export const PipelineTasks = ({ pipeline, tasks: data, subtasks, expandedKeys, onExpandedChange, onChange }: Props) => {
   const stages = useMemo(() => {
-    const grouped = groupBy(sortBy(data ?? [], 'id'), 'pipelineRow');
+    const grouped = groupBy(sortBy(data, 'id'), 'pipelineRow');
     return sortBy(Object.keys(grouped), (key) => Number(key)).map((key) => ({ key, tasks: grouped[key] }));
   }, [data]);
-
-  if (!res || !data) {
-    return <Loading />;
-  }
 
   if (!data.length) {
     return <Typography.Text type="secondary">This pipeline has no tasks.</Typography.Text>;
   }
 
   // The backend refuses to re-run a single task while the pipeline is still running or queued.
-  const pipelineFinished = isPipelineFinished(res.pipeline.status);
-
-  const handleChange = () => {
-    setLocalVersion((v) => v + 1);
-    onChange?.();
-  };
+  // Once the pipeline is over, tasks of later stages stay "created" forever, so a
+  // task only counts as in flight while its pipeline is too.
+  const pipelineFinished = isPipelineFinished(pipeline.status);
+  const handleChange = () => onChange?.();
 
   return (
     <Collapse
@@ -144,6 +125,10 @@ export const PipelineTasks = ({ id, version = 0, onChange }: Props) => {
               pagination={false}
               dataSource={tasks}
               expandable={{
+                expandedRowKeys: expandedKeys,
+                onExpandedRowsChange: (keys) =>
+                  // keys of the other stages' tables are kept
+                  onExpandedChange([...expandedKeys.filter((k) => !tasks.some((task) => task.id === k)), ...keys]),
                 expandedRowRender: (task) => (
                   <Space orientation="vertical" style={{ width: '100%' }}>
                     {task.status === IPipelineStatus.FAILED && task.message && (
@@ -151,7 +136,12 @@ export const PipelineTasks = ({ id, version = 0, onChange }: Props) => {
                         {task.message}
                       </Typography.Paragraph>
                     )}
-                    <PipelineSubtasks pipelineId={id} taskId={task.id} taskFinished={isPipelineFinished(task.status)} />
+                    <PipelineSubtasks
+                      details={
+                        subtasks && (subtasks.find((it) => String(it.id) === String(task.id))?.subtaskDetails ?? [])
+                      }
+                      taskFinished={pipelineFinished || isPipelineFinished(task.status)}
+                    />
                   </Space>
                 ),
               }}

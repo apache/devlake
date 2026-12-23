@@ -25,7 +25,7 @@ import API from '@/api';
 import { Message } from '@/components';
 import { getCron, PATHS } from '@/config';
 import { useRefreshData } from '@/hooks';
-import { PipelineInfo, PipelineTasks, PipelineTable } from '@/routes/pipeline';
+import { PipelineDetail, PipelineTable } from '@/routes/pipeline';
 import { IBlueprint } from '@/types';
 import { formatTime, operator } from '@/utils';
 
@@ -179,18 +179,7 @@ export const StatusPanel = ({ from, blueprint, pipelineId, onRefresh }: Props) =
       <Space direction="vertical" size="large">
         <h3>Current Pipeline</h3>
 
-        {!pipelineId ? (
-          <Card>There is no current run for this blueprint.</Card>
-        ) : (
-          <>
-            <Card>
-              <PipelineInfo id={pipelineId} />
-            </Card>
-            <Card>
-              <PipelineTasks id={pipelineId} />
-            </Card>
-          </>
-        )}
+        {!pipelineId ? <Card>There is no current run for this blueprint.</Card> : <PipelineDetail id={pipelineId} />}
 
         <h3>Historical Pipelines</h3>
 

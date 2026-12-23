@@ -23,38 +23,47 @@ export const useAutoRefresh = <T>(
   deps: React.DependencyList = [],
   option?: {
     cancel?: (data?: T) => boolean;
+    // stop polling after this error, e.g. a 404 for something that was deleted
+    stopOnError?: (error: unknown) => boolean;
     interval?: number;
     retryLimit?: number;
   },
 ) => {
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState<T>();
+  const [error, setError] = useState<unknown>();
 
   const timer = useRef<any>(undefined);
   const retryCount = useRef<number>(0);
+  const optionRef = useRef(option);
+  optionRef.current = option;
 
-  useEffect(() => {
+  const load = () => {
     setLoading(true);
-    request()
+    return request()
       .then((data: T) => {
         setData(data);
+        setError(undefined);
+      })
+      .catch((err: unknown) => {
+        setError(err);
+        if (optionRef.current?.stopOnError?.(err)) {
+          clearInterval(timer.current);
+        }
       })
       .finally(() => {
         setLoading(false);
       });
+  };
+
+  useEffect(() => {
+    load();
   }, [...deps]);
 
   useEffect(() => {
     timer.current = setInterval(() => {
-      setLoading(true);
       retryCount.current += 1;
-      request()
-        .then((data) => {
-          setData(data);
-        })
-        .finally(() => {
-          setLoading(false);
-        });
+      load();
     }, option?.interval ?? 5000);
     return () => clearInterval(timer.current);
   }, [...deps]);
@@ -69,7 +78,8 @@ export const useAutoRefresh = <T>(
     () => ({
       loading,
       data,
+      error,
     }),
-    [loading, data],
+    [loading, data, error],
   );
 };

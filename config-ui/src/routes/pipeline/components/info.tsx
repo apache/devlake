@@ -21,8 +21,6 @@ import { StopOutlined, RedoOutlined } from '@ant-design/icons';
 import { Button } from 'antd';
 
 import API from '@/api';
-import { Loading } from '@/components';
-import { useAutoRefresh } from '@/hooks';
 import { IPipeline, IPipelineStatus } from '@/types';
 import { formatTime, operator } from '@/utils';
 
@@ -32,57 +30,35 @@ import { PipelineStatus } from './status';
 import { PipelineDuration } from './duration';
 
 interface Props {
-  id: ID;
-  // bump to reload immediately, e.g. after a task was re-run elsewhere on the page
-  version?: number;
+  pipeline: IPipeline;
+  // called after the pipeline was cancelled or re-run, to reload it
   onChange?: () => void;
 }
 
-export const PipelineInfo = ({ id, version = 0, onChange }: Props) => {
+export const PipelineInfo = ({ pipeline, onChange }: Props) => {
   const [operating, setOperating] = useState(false);
-  const [localVersion, setLocalVersion] = useState(0);
-
-  const { data } = useAutoRefresh<IPipeline>(() => API.pipeline.get(id), [id, version, localVersion], {
-    cancel: (data) => {
-      return !!(
-        data &&
-        [
-          IPipelineStatus.COMPLETED,
-          IPipelineStatus.PARTIAL,
-          IPipelineStatus.FAILED,
-          IPipelineStatus.CANCELLED,
-        ].includes(data.status)
-      );
-    },
-  });
 
   const handleCancel = async () => {
-    const [success] = await operator(() => API.pipeline.remove(id), {
+    const [success] = await operator(() => API.pipeline.remove(pipeline.id), {
       setOperating,
     });
 
     if (success) {
-      setLocalVersion((v) => v + 1);
       onChange?.();
     }
   };
 
   const handleRerun = async () => {
-    const [success] = await operator(() => API.pipeline.rerun(id), {
+    const [success] = await operator(() => API.pipeline.rerun(pipeline.id), {
       setOperating,
     });
 
     if (success) {
-      setLocalVersion((v) => v + 1);
       onChange?.();
     }
   };
 
-  if (!data) {
-    return <Loading />;
-  }
-
-  const { status, beganAt, finishedAt, stage, finishedTasks, totalTasks, message } = data;
+  const { status, beganAt, finishedAt, stage, finishedTasks, totalTasks, message } = pipeline;
 
   return (
     <S.Info>
