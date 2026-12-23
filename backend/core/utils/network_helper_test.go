@@ -18,7 +18,10 @@ limitations under the License.
 package utils
 
 import (
+	"io"
+	"net"
 	"testing"
+	"time"
 )
 
 func TestResolvePort(t *testing.T) {
@@ -43,5 +46,37 @@ func TestResolvePort(t *testing.T) {
 	_, err = ResolvePort("", "")
 	if err == nil {
 		t.Errorf("Expected error %s, Got nil", "you should provide at least one of port or schema")
+	}
+}
+
+func TestCheckNetworkClosesConnection(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	accepted := make(chan net.Conn, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err == nil {
+			accepted <- conn
+		}
+	}()
+
+	host, port, _ := net.SplitHostPort(listener.Addr().String())
+	if err := CheckNetwork(host, port, time.Second); err != nil {
+		t.Fatal(err)
+	}
+
+	var conn net.Conn
+	select {
+	case conn = <-accepted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("CheckNetwork did not connect")
+	}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := conn.Read(make([]byte, 1)); err != io.EOF {
+		t.Errorf("Expected the connection opened by CheckNetwork to be closed, Got %v", err)
 	}
 }
