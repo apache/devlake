@@ -44,6 +44,7 @@ var _ interface {
 	plugin.PluginSource
 	plugin.DataSourcePluginBlueprintV200
 	plugin.CloseablePluginTask
+	plugin.PluginTaskScopeKey
 } = (*Gitlab)(nil)
 
 type Gitlab struct{}
@@ -292,4 +293,17 @@ func (p Gitlab) Close(taskCtx plugin.TaskContext) errors.Error {
 	}
 	data.ApiClient.Release()
 	return nil
+}
+
+// TaskScopeKey makes tasks for the same project wait for each other, see
+// plugin.PluginTaskScopeKey.
+func (p Gitlab) TaskScopeKey(options map[string]interface{}) (string, errors.Error) {
+	var op tasks.GitlabOptions
+	if err := helper.Decode(options, &op, nil); err != nil {
+		return "", err
+	}
+	if op.ConnectionId == 0 || op.ProjectId == 0 {
+		return "", nil
+	}
+	return fmt.Sprintf("%d:%d", op.ConnectionId, op.ProjectId), nil
 }

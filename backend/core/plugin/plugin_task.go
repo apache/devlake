@@ -118,6 +118,16 @@ type PluginTask interface {
 	PrepareTaskData(taskCtx TaskContext, options map[string]interface{}) (interface{}, errors.Error)
 }
 
+// PluginTaskScopeKey is implemented by plugins whose tasks each work on a
+// single data scope (a repository, a board, ...). Tasks of the same plugin
+// that return the same non-empty key never run at the same time: when the same
+// scope is in several blueprints, a task waits for the running one to finish
+// instead of collecting and writing the same rows in parallel. An empty key
+// opts the task out.
+type PluginTaskScopeKey interface {
+	TaskScopeKey(options map[string]interface{}) (string, errors.Error)
+}
+
 // CloseablePluginTask Extends PluginTask, and invokes a Close method after all subtasks are done or fail
 type CloseablePluginTask interface {
 	PluginTask

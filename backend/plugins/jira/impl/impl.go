@@ -43,6 +43,7 @@ var _ interface {
 	plugin.DataSourcePluginBlueprintV200
 	plugin.CloseablePluginTask
 	plugin.PluginSource
+	plugin.PluginTaskScopeKey
 } = (*Jira)(nil)
 
 type Jira struct {
@@ -353,4 +354,17 @@ func (p Jira) Close(taskCtx plugin.TaskContext) errors.Error {
 	}
 	data.ApiClient.Release()
 	return nil
+}
+
+// TaskScopeKey makes tasks for the same board wait for each other, see
+// plugin.PluginTaskScopeKey.
+func (p Jira) TaskScopeKey(options map[string]interface{}) (string, errors.Error) {
+	var op tasks.JiraOptions
+	if err := helper.Decode(options, &op, nil); err != nil {
+		return "", err
+	}
+	if op.ConnectionId == 0 || op.BoardId == 0 {
+		return "", nil
+	}
+	return fmt.Sprintf("%d:%d", op.ConnectionId, op.BoardId), nil
 }
