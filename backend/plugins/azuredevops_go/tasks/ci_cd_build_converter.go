@@ -52,7 +52,7 @@ type JoinedBuild struct {
 
 func ConvertBuilds(taskCtx plugin.SubTaskContext) errors.Error {
 	db := taskCtx.GetDal()
-	rawDataSubTaskArgs, data := CreateRawDataSubTaskArgs(taskCtx, RawPullRequestTable)
+	rawDataSubTaskArgs, data := CreateRawDataSubTaskArgs(taskCtx, RawBuildTable)
 	clauses := []dal.Clause{
 		dal.Select("_tool_azuredevops_go_builds.*, _tool_azuredevops_go_repos.url"),
 		dal.From(&models.AzuredevopsBuild{}),
@@ -79,7 +79,8 @@ func ConvertBuilds(taskCtx plugin.SubTaskContext) errors.Error {
 			build := inputRow.(*JoinedBuild)
 			duration := 0.0
 
-			if build.FinishTime != nil {
+			// A build canceled while still queued finishes without ever starting.
+			if build.FinishTime != nil && build.StartTime != nil {
 				duration = float64(build.FinishTime.Sub(*build.StartTime).Milliseconds() / 1e3)
 			}
 

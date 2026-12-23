@@ -85,6 +85,15 @@ export const PipelineTable = ({ loading, dataSource, pagination, onChange }: Pro
             dataIndex: 'name',
             key: 'name',
             align: 'center',
+            render: (val, { blueprintId }) =>
+              blueprintId ? <Link to={PATHS.BLUEPRINT(blueprintId)}>{val}</Link> : val,
+          },
+          {
+            title: 'Project',
+            dataIndex: 'projectName',
+            key: 'projectName',
+            align: 'center',
+            render: (val) => (val ? <Link to={PATHS.PROJECT(val)}>{val}</Link> : '-'),
           },
           {
             title: 'Status',

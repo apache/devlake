@@ -14,111 +14,129 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
-# GitHub Copilot Plugin (Adoption Metrics)
+# GitHub Copilot Plugin
 
-This plugin ingests GitHub Copilot **organization-level adoption metrics** (daily usage and seat assignments) and provides a Grafana dashboard for adoption trends.
-
-It follows the same structure/patterns as other DevLake data-source plugins (for example `backend/plugins/kiro`).
+This plugin collects GitHub Copilot usage, seat and AI credit data for a GitHub
+organization, an enterprise, or both, and feeds four Grafana dashboards.
 
 ## What it collects
 
-**Phase 1 endpoints** (GitHub Copilot REST API):
+Each run calls these GitHub REST endpoints. `{org}` and `{enterprise}` come from
+the connection.
 
-- `GET /orgs/{org}/copilot/billing`
-- `GET /orgs/{org}/copilot/billing/seats`
-- `GET /orgs/{org}/copilot/metrics`
+| Subtask | Endpoint | Runs when |
+| --- | --- | --- |
+| `collectOrgMetrics` | `GET /orgs/{org}/copilot/metrics/reports/organization-1-day` | the connection has an organization |
+| `collectEnterpriseMetrics` | `GET /enterprises/{enterprise}/copilot/metrics/reports/enterprise-1-day` | the connection has an enterprise |
+| `collectUserMetrics` | `GET /{enterprises/{enterprise} or orgs/{org}}/copilot/metrics/reports/users-1-day` | always (enterprise wins if both are set) |
+| `collectUserTeams` | `GET /{enterprises/{enterprise} or orgs/{org}}/copilot/metrics/reports/user-teams-1-day` | always (enterprise wins if both are set) |
+| `collectCopilotSeatAssignments` | `GET /{enterprises/{enterprise} or orgs/{org}}/copilot/billing/seats` | always (enterprise wins if both are set) |
+| `collectAiCreditUsage` | `GET /{enterprises/{enterprise} or organizations/{org}}/settings/billing/ai_credit/usage` | always (enterprise wins if both are set) |
 
-**Stored data (tool layer)**:
+The `*-1-day` report endpoints return download links rather than data. The
+collector downloads each linked file and stores it in a `_raw_copilot_*` table;
+the matching `extract*` subtasks parse it into `_tool_copilot_*` tables.
 
-- `_tool_copilot_org_metrics` (daily aggregates)
-- `_tool_copilot_language_metrics` (editor/language breakdown)
-- `_tool_copilot_seats` (seat assignments)
+### Time window
 
-## Data flow (high level)
+- Reports are requested one day at a time, up to yesterday (UTC).
+- The first run goes back up to 365 days, the limit of the GitHub report API.
+- Incremental runs rewind at least 2 days, and daily metrics at least 4 days, so
+  days whose report GitHub had not generated yet are retried.
+- A 404 or 204 for a day is treated as "no report" and skipped. GitHub returns
+  these when the report is not ready yet, or when fewer than 5 users were active
+  that day.
 
-```mermaid
-flowchart LR
-	GH[GitHub Copilot REST API]
-	RAW[(Raw tables\n_raw_copilot_*)]
-	TOOL[(Tool tables\n_tool_copilot_*)]
-	GRAF[Grafana Dashboard\nGitHub Copilot Adoption]
+Source: `tasks/report_download_helper.go`.
 
-	GH --> RAW --> TOOL --> GRAF
-```
+### Tool-layer tables
 
-## Repository layout
+- Daily aggregates: `_tool_copilot_enterprise_daily_metrics` (organization reports are written here too, keyed by scope), `_tool_copilot_user_daily_metrics`
+- Breakdowns: `_tool_copilot_metrics_by_{ide,feature,language_feature,language_model,model_feature}` and the `_tool_copilot_user_metrics_by_*` equivalents
+- Seats and teams: `_tool_copilot_seats`, `_tool_copilot_user_teams`
+- Billing: `_tool_copilot_{org,enterprise,user}_ai_credit_usage`
+- Legacy, no longer written: `_tool_copilot_org_daily_metrics` and `_tool_copilot_org_language_metrics` hold data from the retired `/copilot/metrics` API. The DORA correlation dashboard still reads `_tool_copilot_org_daily_metrics` as a fallback.
 
-- `api/` – REST layer for connections/scopes
-- `impl/` – plugin meta, options, connection helpers
-- `models/` – tool-layer models + migrations
-- `tasks/` – collectors/extractors and pipeline registration
-- `e2e/` – E2E fixtures and golden CSV assertions
-- `docs/` – documentation assets
+The plugin writes no domain-layer tables; dashboards query the tool layer.
 
 ## Setup
 
 ### Prerequisites
 
-- GitHub Copilot Business or Enterprise enabled for the target organization
-- A token that can access GitHub Copilot billing/metrics (classic PAT with `manage_billing:copilot` works)
+- GitHub Copilot Business or Enterprise on the organization or enterprise.
+- The **Copilot usage metrics** policy enabled. Without it the report endpoints
+  return errors.
+- A token that can read the endpoints above. With a classic personal access token,
+  GitHub documents `read:org` for the organization reports and
+  `manage_billing:copilot` or `read:enterprise` for the enterprise reports. See
+  [GitHub's Copilot usage metrics API docs](https://docs.github.com/en/rest/copilot/copilot-usage-metrics)
+  for fine-grained and GitHub App permissions.
 
 ### 1) Create a connection
 
-1. DevLake UI → **Data Integrations → Add Connection → GitHub Copilot**
-2. Fill in:
-	 - **Name**: e.g. `GitHub Copilot Octodemo`
-	 - **Endpoint**: defaults to `https://api.github.com`
-	 - **Organization**: GitHub org slug
-	 - **Token**: PAT with required scope
-3. Click **Test Connection** (calls `GET /orgs/{org}/copilot/billing`).
-4. Save the connection.
+In Config UI: **Data Integrations → Add Connection → GitHub Copilot**, or
+`POST /plugins/gh-copilot/connections`:
 
-### 2) Create a scope
+| Field | Required | Notes |
+| --- | --- | --- |
+| `name` | yes | |
+| `endpoint` | no | Defaults to `https://api.github.com` |
+| `token` | yes | Stored encrypted. Omit it on `PATCH` to keep the stored value. |
+| `organization` | one of these two | Organization slug |
+| `enterprise` | one of these two | Enterprise slug |
+| `rateLimitPerHour` | no | Must be 0 or more |
 
-Add an organization scope for that connection. For Phase 1, `implementationDate` is optional.
+**Test Connection** (`POST /plugins/gh-copilot/test`) calls the billing summary
+endpoint for the organization, or the seats endpoint for the enterprise.
 
-### 3) Create a blueprint (recipe)
+### 2) Add a scope
 
-Use a blueprint plan like:
+A connection exposes one scope. Its id is the organization slug, the enterprise
+slug, or `enterprise/organization` when both are set. Browse it with
+`GET /plugins/gh-copilot/connections/{id}/remote-scopes`.
+
+A scope config can carry `implementationDate` (the Copilot rollout date) and
+`baselinePeriodDays` (default 90) for before/after comparisons in the dashboards.
+
+### 3) Collect
+
+Add the scope to a project in Config UI, or run a pipeline directly:
 
 ```json
 [
-	[
-		{
-			"plugin": "gh-copilot",
-			"options": {
-				"connectionId": 1,
-				"scopeId": "octodemo"
-			}
-		}
-	]
+  [
+    {
+      "plugin": "gh-copilot",
+      "options": {
+        "connectionId": 1,
+        "scopeId": "octodemo"
+      }
+    }
+  ]
 ]
 ```
 
-Run the blueprint daily to keep metrics up to date.
+Run it daily: GitHub publishes each day's report the following day.
 
-## Dashboard
+## Dashboards
 
-The Grafana dashboard JSON is in `grafana/dashboards/copilot/adoption.json`.
+The dashboards exist in both `grafana/dashboards/mysql/` and
+`grafana/dashboards/postgresql/`:
 
-Link: `grafana/dashboards/copilot/adoption.json`
+| File | Title |
+| --- | --- |
+| `github-copilot-adoption.json` | GitHub Copilot Adoption |
+| `github-copilot-adoption-by-team.json` | GitHub Copilot Adoption by Team |
+| `github-copilot-adoption-by-team-and-user.json` | GitHub Copilot Adoption by Team and User |
+| `github-copilot-dora-correlation.json` | GitHub Copilot + DORA Correlation |
 
-## Error handling guidance
+See `grafana/dashboards/mysql/GithubCopilotREADME.md` for panel details.
 
-- **403 Forbidden** → token missing required billing/metrics scope, or org lacks GitHub Copilot access
-- **404 Not Found** → incorrect org slug, or GitHub Copilot endpoints unavailable for the org
-- **422 Unprocessable Entity** → GitHub Copilot metrics disabled in GitHub org settings
+## Errors
 
-- **429 Too Many Requests** → respect `Retry-After`; collectors implement backoff/retry
-
-Tokens are sanitized before persisting. When patching an existing connection, omit the token to retain the encrypted value already stored in DevLake.
-
-## Limitations (Phase 1)
-
-- Metrics endpoint is limited to a rolling **100-day** window (GitHub API constraint)
-- GitHub enforces a privacy threshold (often **≥ 5 engaged users**) and may omit daily data
-- Enterprise download endpoints and per-user metrics (JSONL exports) are intentionally deferred to Phase 2+
-
-## More docs
-
-- Spec quickstart: `specs/001-copilot-metrics-plugin/quickstart.md`
+- **403 Forbidden**: the token lacks the scope for that endpoint, or the usage
+  metrics policy is disabled.
+- **404 Not Found** at test time: wrong organization or enterprise slug, or no
+  Copilot on it. During collection a 404 or 204 for a single day is skipped (see above).
+- **422 Unprocessable Entity**: Copilot metrics are disabled in the organization's settings.
+- **429 Too Many Requests**: the client waits for `Retry-After` and retries.
