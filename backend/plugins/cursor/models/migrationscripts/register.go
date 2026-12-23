@@ -34,5 +34,6 @@ func All() []plugin.MigrationScript {
 		new(ensureCursorAiCodeRangeAnnotations),
 		new(widenCursorAiCodeConversationId),
 		new(addUsageEventServiceAccountName),
+		new(widenCursorUsageEventConversationId),
 	}
 }
