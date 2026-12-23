@@ -53,6 +53,9 @@ var CollectApiMrCommitsMeta = plugin.SubTaskMeta{
 // for every MR collected again, so the raw table keeps exactly one copy of the
 // current commit list of each MR.
 func CollectApiMergeRequestsCommits(taskCtx plugin.SubTaskContext) errors.Error {
+	if skipIfFeatureDisabled(taskCtx, FeatureMergeRequests) {
+		return nil
+	}
 	rawDataSubTaskArgs, data := CreateRawDataSubTaskArgs(taskCtx, RAW_MERGE_REQUEST_COMMITS_TABLE)
 	collectorWithState, err := helper.NewStatefulApiCollector(*rawDataSubTaskArgs)
 	if err != nil {

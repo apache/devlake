@@ -43,6 +43,10 @@ var CollectApiTriggerJobsMeta = plugin.SubTaskMeta{
 }
 
 func CollectApiTriggerJobs(taskCtx plugin.SubTaskContext) errors.Error {
+	if skipIfFeatureDisabled(taskCtx, FeatureBuilds) {
+		return nil
+	}
+	guard := newFeatureGuard(taskCtx, FeatureBuilds)
 	rawDataSubTaskArgs, data := CreateRawDataSubTaskArgs(taskCtx, RAW_TRIGGER_JOB_TABLE)
 	apiCollector, err := helper.NewStatefulApiCollector(*rawDataSubTaskArgs)
 	if err != nil {
@@ -64,14 +68,14 @@ func CollectApiTriggerJobs(taskCtx plugin.SubTaskContext) errors.Error {
 		Input:           iterator,
 		UrlTemplate:     "projects/{{ .Params.ProjectId }}/pipelines/{{ .Input.GitlabId }}/bridges",
 		ResponseParser:  GetRawMessageFromResponse,
-		AfterResponse:   ignoreHTTPStatus403, // ignore 403 for CI/CD disable
+		AfterResponse:   guard.AfterResponse,
 	})
 
 	if err != nil {
 		return err
 	}
 
-	return apiCollector.Execute()
+	return guard.Finish(apiCollector.Execute(), rawDataSubTaskArgs)
 }
 
 func GetAllPipelinesIterator(taskCtx plugin.SubTaskContext, apiCollector *helper.StatefulApiCollector) (*helper.DalCursorIterator, errors.Error) {

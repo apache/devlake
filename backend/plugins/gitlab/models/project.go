@@ -116,7 +116,16 @@ type GitlabApiProject struct {
 	HttpUrlToRepo     string              `json:"http_url_to_repo"`
 	Archived          bool                `json:"archived"`
 	Permissions       Permissions         `json:"permissions"`
-	Namespace         struct {
+	// Feature access levels ("disabled", "private", "enabled", "public").
+	// Owners can turn features off per project; the related API endpoints then
+	// answer 403. An empty value means the GitLab version does not report it.
+	// https://docs.gitlab.com/api/projects/#get-a-single-project
+	IssuesAccessLevel        string `json:"issues_access_level"`
+	RepositoryAccessLevel    string `json:"repository_access_level"`
+	MergeRequestsAccessLevel string `json:"merge_requests_access_level"`
+	BuildsAccessLevel        string `json:"builds_access_level"`
+	EnvironmentsAccessLevel  string `json:"environments_access_level"`
+	Namespace                struct {
 		ID       int    `json:"id"`
 		Name     string `json:"name"`
 		Path     string `json:"path"`

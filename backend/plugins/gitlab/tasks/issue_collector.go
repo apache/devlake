@@ -45,6 +45,10 @@ var CollectApiIssuesMeta = plugin.SubTaskMeta{
 }
 
 func CollectApiIssues(taskCtx plugin.SubTaskContext) errors.Error {
+	if skipIfFeatureDisabled(taskCtx, FeatureIssues) {
+		return nil
+	}
+	guard := newFeatureGuard(taskCtx, FeatureIssues)
 	rawDataSubTaskArgs, data := CreateRawDataSubTaskArgs(taskCtx, RAW_ISSUE_TABLE)
 	collectorWithState, err := helper.NewStatefulApiCollector(*rawDataSubTaskArgs)
 	if err != nil {
@@ -72,6 +76,7 @@ func CollectApiIssues(taskCtx plugin.SubTaskContext) errors.Error {
 		},
 
 		GetTotalPages: GetTotalPagesFromResponse,
+		AfterResponse: guard.AfterResponse,
 		ResponseParser: func(res *http.Response) ([]json.RawMessage, errors.Error) {
 			var items []json.RawMessage
 			err := helper.UnmarshalResponse(res, &items)
@@ -86,5 +91,5 @@ func CollectApiIssues(taskCtx plugin.SubTaskContext) errors.Error {
 		return err
 	}
 
-	return collectorWithState.Execute()
+	return guard.Finish(collectorWithState.Execute(), rawDataSubTaskArgs)
 }

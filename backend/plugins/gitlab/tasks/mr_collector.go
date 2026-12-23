@@ -42,6 +42,10 @@ var CollectApiMergeRequestsMeta = plugin.SubTaskMeta{
 }
 
 func CollectApiMergeRequests(taskCtx plugin.SubTaskContext) errors.Error {
+	if skipIfFeatureDisabled(taskCtx, FeatureMergeRequests) {
+		return nil
+	}
+	guard := newFeatureGuard(taskCtx, FeatureMergeRequests)
 	rawDataSubTaskArgs, data := CreateRawDataSubTaskArgs(taskCtx, RAW_MERGE_REQUEST_TABLE)
 	apiCollector, err := helper.NewStatefulApiCollector(*rawDataSubTaskArgs)
 	if err != nil {
@@ -53,6 +57,7 @@ func CollectApiMergeRequests(taskCtx plugin.SubTaskContext) errors.Error {
 		PageSize:       100,
 		UrlTemplate:    "projects/{{ .Params.ProjectId }}/merge_requests",
 		GetTotalPages:  GetTotalPagesFromResponse,
+		AfterResponse:  guard.AfterResponse,
 		ResponseParser: GetRawMessageFromResponse,
 		Query: func(reqData *helper.RequestData) (url.Values, errors.Error) {
 			query, err := GetQuery(reqData)
@@ -70,5 +75,5 @@ func CollectApiMergeRequests(taskCtx plugin.SubTaskContext) errors.Error {
 		return err
 	}
 
-	return apiCollector.Execute()
+	return guard.Finish(apiCollector.Execute(), rawDataSubTaskArgs)
 }
