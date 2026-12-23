@@ -230,6 +230,7 @@
     },
     {
       "datasource": {"type": "mysql", "uid": "devlake-mysql-api"},
+      "description": "Share of the issues created last month that got a first comment within the SLA. Issues answered later, or still unanswered after the SLA has passed, count as missed. Unanswered issues that are still within the SLA are left out.",
       "fieldConfig": {
         "defaults": {
           "color": {
