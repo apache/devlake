@@ -40,7 +40,7 @@ environment variables or in `.env`.
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://localhost:4318` | OTLP/HTTP collector, for example an OpenTelemetry Collector, Grafana Alloy, Tempo, Jaeger. |
 | `OTEL_SERVICE_NAME` | `devlake` | `service.name` resource attribute. |
 | `OTEL_TRACES_SAMPLER` | `parentbased_traceidratio` | Trace sampler. Set `always_on` to trace every pipeline. |
-| `OTEL_TRACES_SAMPLER_ARG` | `0.1` | Share of pipelines (root spans) that are traced, when the sampler is a ratio sampler. |
+| `OTEL_TRACES_SAMPLER_ARG` | `0.1` | Share of pipelines (root spans) that are traced, when the sampler is a ratio sampler (also when `OTEL_TRACES_SAMPLER` is set to one without this). |
 
 Every other `OTEL_*` variable supported by the OpenTelemetry Go SDK also works,
 for example `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_METRIC_EXPORT_INTERVAL`,
@@ -188,7 +188,8 @@ Limitations, by design or for now:
 * Outgoing API calls are children of the task, not of the subtask that issued
   them, because plugins create their API client once per task.
 * Query strings are never recorded, some data sources accept credentials
-  there. No trace context is sent to data sources.
+  there. Error messages on spans have the query string, fragment and user info
+  of every URL in them removed. No trace context is sent to data sources.
 * `url.path` of outgoing API calls is exported as is, and on some data sources
   it contains identifiers such as project, repository or user names. Keep that
   in mind when choosing where traces are sent, or drop the attribute in your

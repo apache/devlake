@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -102,8 +101,7 @@ func StartSubtask(ctx context.Context, plugin, subtask string) func(records int,
 func endSpan(span trace.Span, status string, err error) {
 	span.SetAttributes(AttrStatus.String(status))
 	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
+		recordSpanError(span, err)
 	}
 	span.End()
 }

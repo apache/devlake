@@ -18,6 +18,7 @@ limitations under the License.
 package api
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -48,23 +49,36 @@ func TelemetryMiddleware() gin.HandlerFunc {
 			trace.WithSpanKind(trace.SpanKindServer),
 			trace.WithAttributes(telemetry.AttrHTTPMethod.String(c.Request.Method)))
 		c.Request = c.Request.WithContext(ctx)
+		// deferred, so a panicking handler is still recorded. gin's Recovery
+		// middleware sits outside this one and only writes its 500 once the
+		// panic got past here, so a handler that did not return counts as 500.
+		returned := false
+		defer func() {
+			status := c.Writer.Status()
+			if !returned {
+				status = http.StatusInternalServerError
+			}
+			endServerSpan(ctx, span, route, c.Request.Method, status, begin)
+		}()
 
 		c.Next()
-
-		status := c.Writer.Status()
-		attrs := []attribute.KeyValue{
-			telemetry.AttrHTTPMethod.String(c.Request.Method),
-			telemetry.AttrHTTPStatusCode.Int(status),
-		}
-		// unmatched paths (404) get no route, so random URLs can't explode the series count
-		if route != "" {
-			attrs = append(attrs, telemetry.AttrHTTPRoute.String(route))
-		}
-		span.SetAttributes(attrs...)
-		if status >= http.StatusInternalServerError {
-			span.SetStatus(codes.Error, http.StatusText(status))
-		}
-		span.End()
-		telemetry.Get().HTTPServerDuration.Record(ctx, time.Since(begin).Seconds(), metric.WithAttributes(attrs...))
+		returned = true
 	}
+}
+
+func endServerSpan(ctx context.Context, span trace.Span, route, method string, status int, begin time.Time) {
+	attrs := []attribute.KeyValue{
+		telemetry.AttrHTTPMethod.String(method),
+		telemetry.AttrHTTPStatusCode.Int(status),
+	}
+	// unmatched paths (404) get no route, so random URLs can't explode the series count
+	if route != "" {
+		attrs = append(attrs, telemetry.AttrHTTPRoute.String(route))
+	}
+	span.SetAttributes(attrs...)
+	if status >= http.StatusInternalServerError {
+		span.SetStatus(codes.Error, http.StatusText(status))
+	}
+	span.End()
+	telemetry.Get().HTTPServerDuration.Record(ctx, time.Since(begin).Seconds(), metric.WithAttributes(attrs...))
 }

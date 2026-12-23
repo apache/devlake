@@ -58,8 +58,7 @@ func DoHTTP(req *http.Request, do func(*http.Request) (*http.Response, error)) (
 	}
 	if err != nil {
 		attrs = append(attrs, AttrErrorType.String(ErrorType(err)))
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
+		recordSpanError(span, err)
 	} else {
 		attrs = append(attrs, AttrHTTPStatusCode.Int(res.StatusCode))
 		span.SetAttributes(AttrHTTPStatusCode.Int(res.StatusCode))

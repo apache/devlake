@@ -30,6 +30,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
@@ -156,7 +157,8 @@ func TestDoHTTP(t *testing.T) {
 		res.Body.Close()
 	}
 	// a request that fails without a response
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1:1/", nil)
+	// (*url.Error).Error() contains the whole URL, as Gitee's access_token does
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1:1/?access_token=secret", nil)
 	require.NoError(t, err)
 	_, err = DoHTTP(req, http.DefaultClient.Do)
 	require.Error(t, err)
@@ -168,10 +170,34 @@ func TestDoHTTP(t *testing.T) {
 	assert.EqualValues(t, 1, histogramPoint(t, m, append(base, AttrHTTPStatusCode.Int(429), AttrErrorType.String("429"))...).Count)
 	assert.EqualValues(t, 1, histogramPoint(t, m, append(base, AttrErrorType.String("error"))...).Count)
 
+	failed := 0
 	for _, s := range spans.Ended() {
 		for _, a := range s.Attributes() {
 			assert.NotContains(t, a.Value.Emit(), "secret", "query strings must not be recorded")
 		}
+		assert.NotContains(t, s.Status().Description, "secret", "query strings must not be recorded")
+		for _, e := range s.Events() {
+			for _, a := range e.Attributes {
+				assert.NotContains(t, a.Value.Emit(), "secret", "query strings must not be recorded")
+			}
+		}
+		if s.Status().Code == codes.Error && len(s.Events()) > 0 {
+			failed++
+			assert.Contains(t, s.Status().Description, "127.0.0.1:1", "the redacted message keeps the host")
+		}
+	}
+	assert.Equal(t, 1, failed)
+}
+
+func TestRedactURLs(t *testing.T) {
+	for in, want := range map[string]string{
+		`Get "https://gitee.com/api/v5/repos?access_token=abc&page=2": dial tcp: i/o timeout`: `Get "https://gitee.com/api/v5/repos?redacted": dial tcp: i/o timeout`,
+		"clone https://user:pw@gitlab.example.com/g/p.git failed":                             "clone https://gitlab.example.com/g/p.git failed",
+		"https://jira.example.com/rest/api/2/search#frag":                                     "https://jira.example.com/rest/api/2/search",
+		"no url here, http://plain.example.com/path stays":                                    "no url here, http://plain.example.com/path stays",
+		"broken http://example.com/%zz?token=x":                                               "broken [redacted url]",
+	} {
+		assert.Equal(t, want, RedactURLs(in), in)
 	}
 }
 

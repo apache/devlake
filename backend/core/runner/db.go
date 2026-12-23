@@ -89,8 +89,9 @@ func NewGormDbEx(configReader config.ConfigReader, logger log.Logger, sessionCon
 	if err != nil {
 		return nil, errors.Convert(err)
 	}
-	if err = registerGormTelemetry(db); err != nil {
-		return nil, errors.Convert(err)
+	// telemetry must never stop the server, see README "Telemetry"
+	if e := registerGormTelemetry(db); e != nil {
+		logger.Warn(e, "failed to register database telemetry")
 	}
 	sqlDB, err := db.DB()
 	if err != nil {

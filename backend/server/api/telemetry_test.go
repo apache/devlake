@@ -41,10 +41,12 @@ func TestTelemetryMiddleware(t *testing.T) {
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	router.Use(TelemetryMiddleware())
+	// Recovery outside the middleware, as in the server
+	router.Use(gin.Recovery(), TelemetryMiddleware())
 	router.GET("/plugins/:plugin/connections/:connectionId", func(c *gin.Context) { c.Status(http.StatusOK) })
+	router.GET("/panic", func(c *gin.Context) { panic("handler bug") })
 
-	for _, path := range []string{"/plugins/gitlab/connections/1", "/plugins/jira/connections/2", "/random/1234"} {
+	for _, path := range []string{"/plugins/gitlab/connections/1", "/plugins/jira/connections/2", "/random/1234", "/panic"} {
 		router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path, nil))
 	}
 
@@ -58,7 +60,7 @@ func TestTelemetryMiddleware(t *testing.T) {
 			}
 		}
 	}
-	require.Len(t, points, 2, "requests must be grouped by route template")
+	require.Len(t, points, 3, "requests must be grouped by route template")
 	counts := map[attribute.Distinct]uint64{}
 	for _, p := range points {
 		counts[p.Attributes.Equivalent()] = p.Count
@@ -74,4 +76,10 @@ func TestTelemetryMiddleware(t *testing.T) {
 	)
 	assert.EqualValues(t, 2, counts[matched.Equivalent()])
 	assert.EqualValues(t, 1, counts[unmatched.Equivalent()])
+	panicked := attribute.NewSet(
+		telemetry.AttrHTTPMethod.String("GET"),
+		telemetry.AttrHTTPStatusCode.Int(500),
+		telemetry.AttrHTTPRoute.String("/panic"),
+	)
+	assert.EqualValues(t, 1, counts[panicked.Equivalent()], "a panicking handler must still be recorded")
 }

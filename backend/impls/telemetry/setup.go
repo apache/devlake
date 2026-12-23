@@ -124,20 +124,14 @@ func parseExporters(value string, allowed ...string) ([]string, error) {
 // Setup installs the OpenTelemetry SDK as configured in cfg. When telemetry is
 // not enabled it does nothing and returns a no-op ShutdownFunc.
 //
-// On error nothing stays installed: exporters that were already started are
-// stopped and the global providers are reset to no-ops, so the caller can log
-// the error and carry on without telemetry.
+// On error nothing is installed: exporters that were already started are
+// stopped, and the global providers are left as they were, because install
+// only sets them after the last step that can fail. (They can't be reset
+// afterwards: the otel globals delegate to the first provider set, once.) The
+// caller can log the error and carry on without telemetry.
 func Setup(ctx context.Context, cfg config.ConfigReader, logger log.Logger) (ShutdownFunc, error) {
-	// the propagator is set last, after the last step that can fail
-	prevMP, prevTP := otel.GetMeterProvider(), otel.GetTracerProvider()
 	shutdown, err := install(ctx, cfg, logger)
 	if err != nil {
-		if otel.GetMeterProvider() != prevMP {
-			otel.SetMeterProvider(prevMP)
-		}
-		if otel.GetTracerProvider() != prevTP {
-			otel.SetTracerProvider(prevTP)
-		}
 		devlaketelemetry.SetEnabled(false)
 		return func(context.Context) error { return nil }, err
 	}
@@ -193,6 +187,7 @@ func install(ctx context.Context, cfg config.ConfigReader, logger log.Logger) (S
 		return errors.Join(errs...)
 	}
 
+	var mp *sdkmetric.MeterProvider
 	if len(settings.MetricsExporters) > 0 {
 		opts := []sdkmetric.Option{sdkmetric.WithResource(res)}
 		for _, e := range settings.MetricsExporters {
@@ -215,15 +210,15 @@ func install(ctx context.Context, cfg config.ConfigReader, logger log.Logger) (S
 				opts = append(opts, sdkmetric.WithReader(sdkmetric.NewPeriodicReader(exp)))
 			}
 		}
-		mp := sdkmetric.NewMeterProvider(opts...)
+		mp = sdkmetric.NewMeterProvider(opts...)
 		shutdowns = append(shutdowns, mp.Shutdown)
-		otel.SetMeterProvider(mp)
 		if err := runtime.Start(runtime.WithMeterProvider(mp)); err != nil {
 			_ = shutdown(ctx)
 			return noop, err
 		}
 	}
 
+	var tp *sdktrace.TracerProvider
 	if len(settings.TracesExporters) > 0 {
 		exp, err := otlptracehttp.New(ctx)
 		if err != nil {
@@ -231,8 +226,15 @@ func install(ctx context.Context, cfg config.ConfigReader, logger log.Logger) (S
 			return noop, err
 		}
 		// the sampler is taken from OTEL_TRACES_SAMPLER, see defaultTraceSampler
-		tp := sdktrace.NewTracerProvider(sdktrace.WithResource(res), sdktrace.WithBatcher(exp))
+		tp = sdktrace.NewTracerProvider(sdktrace.WithResource(res), sdktrace.WithBatcher(exp))
 		shutdowns = append(shutdowns, tp.Shutdown)
+	}
+
+	// Nothing below can fail. The globals are set only here, see Setup.
+	if mp != nil {
+		otel.SetMeterProvider(mp)
+	}
+	if tp != nil {
 		otel.SetTracerProvider(tp)
 		otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}))
 	}
@@ -283,12 +285,15 @@ const (
 )
 
 func defaultTraceSampler(logger log.Logger) {
-	sampler, samplerSet := os.LookupEnv("OTEL_TRACES_SAMPLER")
-	if !samplerSet || sampler == "" {
-		_ = os.Setenv("OTEL_TRACES_SAMPLER", defaultTracesSampler)
-		if arg, argSet := os.LookupEnv("OTEL_TRACES_SAMPLER_ARG"); !argSet || arg == "" {
-			_ = os.Setenv("OTEL_TRACES_SAMPLER_ARG", defaultTracesSamplerArg)
-		}
+	sampler := os.Getenv("OTEL_TRACES_SAMPLER")
+	if sampler == "" {
+		sampler = defaultTracesSampler
+		_ = os.Setenv("OTEL_TRACES_SAMPLER", sampler)
+	}
+	// the SDK's own default ratio is 1.0, so a ratio sampler without an
+	// argument gets DevLake's default too
+	if strings.HasSuffix(sampler, "traceidratio") && os.Getenv("OTEL_TRACES_SAMPLER_ARG") == "" {
+		_ = os.Setenv("OTEL_TRACES_SAMPLER_ARG", defaultTracesSamplerArg)
 	}
 	logger.Info("traces are sampled with OTEL_TRACES_SAMPLER=%s OTEL_TRACES_SAMPLER_ARG=%s", os.Getenv("OTEL_TRACES_SAMPLER"), os.Getenv("OTEL_TRACES_SAMPLER_ARG"))
 }

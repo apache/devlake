@@ -197,6 +197,12 @@ func TestDefaultTraceSampler(t *testing.T) {
 		assert.Equal(t, "always_on", os.Getenv("OTEL_TRACES_SAMPLER"))
 		assert.Equal(t, "", os.Getenv("OTEL_TRACES_SAMPLER_ARG"))
 	})
+	t.Run("ratio sampler without argument gets the default ratio", func(t *testing.T) {
+		t.Setenv("OTEL_TRACES_SAMPLER", "parentbased_traceidratio")
+		t.Setenv("OTEL_TRACES_SAMPLER_ARG", "")
+		defaultTraceSampler(logruslog.Global)
+		assert.Equal(t, "0.1", os.Getenv("OTEL_TRACES_SAMPLER_ARG"))
+	})
 	t.Run("explicit ratio wins", func(t *testing.T) {
 		t.Setenv("OTEL_TRACES_SAMPLER", "")
 		t.Setenv("OTEL_TRACES_SAMPLER_ARG", "0.5")
