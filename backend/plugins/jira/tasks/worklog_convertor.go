@@ -18,15 +18,12 @@ limitations under the License.
 package tasks
 
 import (
-	"github.com/apache/devlake/core/dal"
 	"github.com/apache/devlake/core/errors"
 	"github.com/apache/devlake/core/models/domainlayer"
 	"github.com/apache/devlake/core/models/domainlayer/didgen"
 	"github.com/apache/devlake/core/models/domainlayer/ticket"
 	"github.com/apache/devlake/core/plugin"
-	"github.com/apache/devlake/helpers/pluginhelper/api"
 	"github.com/apache/devlake/plugins/jira/models"
-	"reflect"
 )
 
 var ConvertWorklogsMeta = plugin.SubTaskMeta{
@@ -39,43 +36,18 @@ var ConvertWorklogsMeta = plugin.SubTaskMeta{
 
 func ConvertWorklogs(taskCtx plugin.SubTaskContext) errors.Error {
 	data := taskCtx.GetData().(*JiraTaskData)
-	db := taskCtx.GetDal()
 	connectionId := data.Options.ConnectionId
-	boardId := data.Options.BoardId
-	logger := taskCtx.GetLogger()
-	logger.Info("convert worklog")
-	// select all worklogs belongs to the board
-	clauses := []dal.Clause{
-		dal.From(&models.JiraWorklog{}),
-		dal.Select("_tool_jira_worklogs.*"),
-		dal.Join(`LEFT JOIN _tool_jira_board_issues
-              ON _tool_jira_board_issues.connection_id = _tool_jira_worklogs.connection_id
-                   AND _tool_jira_board_issues.issue_id = _tool_jira_worklogs.issue_id`),
-		dal.Where("_tool_jira_board_issues.connection_id = ? AND _tool_jira_board_issues.board_id = ?", connectionId, boardId),
-	}
-	cursor, err := db.Cursor(clauses...)
-	if err != nil {
-		logger.Error(err, "convert worklog error")
-		return err
-	}
-	defer cursor.Close()
-
 	worklogIdGen := didgen.NewDomainIdGenerator(&models.JiraWorklog{})
 	accountIdGen := didgen.NewDomainIdGenerator(&models.JiraAccount{})
 	issueIdGen := didgen.NewDomainIdGenerator(&models.JiraIssue{})
-	converter, err := api.NewDataConverter(api.DataConverterArgs{
-		RawDataSubTaskArgs: api.RawDataSubTaskArgs{
-			Ctx: taskCtx,
-			Params: JiraApiParams{
-				ConnectionId: data.Options.ConnectionId,
-				BoardId:      data.Options.BoardId,
-			},
-			Table: RAW_WORKLOGS_TABLE,
-		},
-		InputRowType: reflect.TypeOf(models.JiraWorklog{}),
-		Input:        cursor,
-		Convert: func(inputRow interface{}) ([]interface{}, errors.Error) {
-			jiraWorklog := inputRow.(*models.JiraWorklog)
+	return convertIssueChildren(issueChildConverterArgs[models.JiraWorklog]{
+		SubtaskCtx:        taskCtx,
+		Data:              data,
+		RawTable:          RAW_WORKLOGS_TABLE,
+		ToolTable:         "_tool_jira_worklogs",
+		DomainModel:       &ticket.IssueWorklog{},
+		DomainIssueColumn: "issue_id",
+		Convert: func(jiraWorklog *models.JiraWorklog) ([]any, errors.Error) {
 			worklog := &ticket.IssueWorklog{
 				DomainEntity:     domainlayer.DomainEntity{Id: worklogIdGen.Generate(jiraWorklog.ConnectionId, jiraWorklog.IssueId, jiraWorklog.WorklogId)},
 				IssueId:          issueIdGen.Generate(jiraWorklog.ConnectionId, jiraWorklog.IssueId),
@@ -86,12 +58,7 @@ func ConvertWorklogs(taskCtx plugin.SubTaskContext) errors.Error {
 			if jiraWorklog.AuthorId != "" {
 				worklog.AuthorId = accountIdGen.Generate(connectionId, jiraWorklog.AuthorId)
 			}
-			return []interface{}{worklog}, nil
+			return []any{worklog}, nil
 		},
 	})
-	if err != nil {
-		return err
-	}
-
-	return converter.Execute()
 }

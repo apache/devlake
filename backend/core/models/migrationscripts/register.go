@@ -156,5 +156,6 @@ func All() []plugin.MigrationScript {
 		new(addBlueprintIdIndexToPipelines),
 		new(expandDomainTextColumns),
 		new(addIdTokenToAuthSessions),
+		new(addIssueIdIndexToSprintIssues),
 	}
 }

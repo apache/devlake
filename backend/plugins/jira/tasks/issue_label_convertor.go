@@ -18,14 +18,10 @@ limitations under the License.
 package tasks
 
 import (
-	"github.com/apache/devlake/core/dal"
 	"github.com/apache/devlake/core/errors"
 	"github.com/apache/devlake/core/models/domainlayer/didgen"
 	"github.com/apache/devlake/core/models/domainlayer/ticket"
 	"github.com/apache/devlake/core/plugin"
-	helper "github.com/apache/devlake/helpers/pluginhelper/api"
-	"reflect"
-
 	"github.com/apache/devlake/plugins/jira/models"
 )
 
@@ -38,48 +34,20 @@ var ConvertIssueLabelsMeta = plugin.SubTaskMeta{
 }
 
 func ConvertIssueLabels(taskCtx plugin.SubTaskContext) errors.Error {
-	db := taskCtx.GetDal()
 	data := taskCtx.GetData().(*JiraTaskData)
-
-	cursor, err := db.Cursor(
-		dal.Select("jil.*"),
-		dal.From("_tool_jira_issue_labels jil"),
-		dal.Join(`LEFT JOIN _tool_jira_board_issues jbi
-              ON jil.connection_id = jbi.connection_id AND jil.issue_id = jbi.issue_id`),
-		dal.Where("jil.connection_id = ? AND jbi.board_id = ?", data.Options.ConnectionId, data.Options.BoardId),
-		dal.Orderby("issue_id ASC"),
-	)
-	if err != nil {
-		return err
-	}
-	defer cursor.Close()
 	issueIdGen := didgen.NewDomainIdGenerator(&models.JiraIssue{})
-
-	converter, err := helper.NewDataConverter(helper.DataConverterArgs{
-		RawDataSubTaskArgs: helper.RawDataSubTaskArgs{
-			Ctx: taskCtx,
-			Params: JiraApiParams{
-				ConnectionId: data.Options.ConnectionId,
-				BoardId:      data.Options.BoardId,
-			},
-			Table: RAW_ISSUE_TABLE,
-		},
-		InputRowType: reflect.TypeOf(models.JiraIssueLabel{}),
-		Input:        cursor,
-		Convert: func(inputRow interface{}) ([]interface{}, errors.Error) {
-			issueLabel := inputRow.(*models.JiraIssueLabel)
-			domainIssueLabel := &ticket.IssueLabel{
+	return convertIssueChildren(issueChildConverterArgs[models.JiraIssueLabel]{
+		SubtaskCtx:        taskCtx,
+		Data:              data,
+		RawTable:          RAW_ISSUE_TABLE,
+		ToolTable:         "_tool_jira_issue_labels",
+		DomainModel:       &ticket.IssueLabel{},
+		DomainIssueColumn: "issue_id",
+		Convert: func(issueLabel *models.JiraIssueLabel) ([]any, errors.Error) {
+			return []any{&ticket.IssueLabel{
 				IssueId:   issueIdGen.Generate(data.Options.ConnectionId, issueLabel.IssueId),
 				LabelName: issueLabel.LabelName,
-			}
-			return []interface{}{
-				domainIssueLabel,
-			}, nil
+			}}, nil
 		},
 	})
-	if err != nil {
-		return err
-	}
-
-	return converter.Execute()
 }
