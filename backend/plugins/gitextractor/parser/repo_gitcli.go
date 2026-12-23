@@ -168,10 +168,11 @@ func (r *GitcliRepoCollector) CollectTags(subtaskCtx plugin.SubTaskContext) erro
 		if commitSha == "" {
 			commitSha = tag.sha
 		}
+		name := toValidUTF8(tag.refname)
 		ref := &code.Ref{
-			DomainEntityExtended: domainlayer.DomainEntityExtended{Id: fmt.Sprintf("%s:%s", r.id, tag.refname)},
+			DomainEntityExtended: domainlayer.DomainEntityExtended{Id: fmt.Sprintf("%s:%s", r.id, name)},
 			RepoId:               r.id,
-			Name:                 tag.refname,
+			Name:                 name,
 			CommitSha:            commitSha,
 			RefType:              TAG,
 		}
@@ -194,10 +195,11 @@ func (r *GitcliRepoCollector) CollectBranches(subtaskCtx plugin.SubTaskContext) 
 		return err
 	}
 	for _, branch := range branches {
+		name := toValidUTF8(branch.name)
 		ref := &code.Ref{
-			DomainEntityExtended: domainlayer.DomainEntityExtended{Id: fmt.Sprintf("%s:%s", r.id, branch.name)},
+			DomainEntityExtended: domainlayer.DomainEntityExtended{Id: fmt.Sprintf("%s:%s", r.id, name)},
 			RepoId:               r.id,
-			Name:                 branch.name,
+			Name:                 name,
 			CommitSha:            branch.sha,
 			RefType:              BRANCH,
 			IsDefault:            branch.refname == head,
@@ -439,7 +441,7 @@ func (r *GitcliRepoCollector) CollectDiffLine(subtaskCtx plugin.SubTaskContext) 
 			if err := r.store.RepoSnapshot(&code.RepoSnapshot{
 				RepoId:    r.id,
 				CommitSha: commitSha,
-				FilePath:  file,
+				FilePath:  toValidUTF8(file),
 				LineNo:    lineNo,
 			}); err != nil {
 				return err
@@ -470,16 +472,18 @@ func (r *GitcliRepoCollector) storeSnapshotForCommit(patch *commitPatch, snapsho
 			lastFile = file.NewPath
 		}
 
+		// commit_line_changes stores paths as UTF-8 text, unlike commit_files
+		oldPath, newPath := toValidUTF8(file.OldPath), toValidUTF8(file.NewPath)
 		for _, line := range file.Lines {
 			change := &code.CommitLineChange{
 				CommitSha:   patch.Sha,
 				ChangedType: lineChangeType(line.Origin),
 				LineNoNew:   line.NewLine,
 				LineNoOld:   line.OldLine,
-				OldFilePath: file.OldPath,
-				NewFilePath: file.NewPath,
+				OldFilePath: oldPath,
+				NewFilePath: newPath,
 				HunkNum:     line.HunkNum,
-				Id:          fmt.Sprintf("%s:%s:%d:%d", patch.Sha, file.NewPath, line.OldLine, line.NewLine),
+				Id:          fmt.Sprintf("%s:%s:%d:%d", patch.Sha, newPath, line.OldLine, line.NewLine),
 			}
 			switch line.Origin {
 			case patchChangeAddition:

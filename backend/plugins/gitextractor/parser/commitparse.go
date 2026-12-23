@@ -105,6 +105,10 @@ func parseSignature(value string) (parsedSignature, error) {
 	}
 	identity := rest[:tsSpace]
 
+	// Git stores the identity as raw bytes, which are not necessarily valid
+	// UTF-8. Such bytes are rejected by utf8mb4 columns in MySQL and by
+	// PostgreSQL, so they are replaced to keep the commit importable.
+	identity = toValidUTF8(identity)
 	if lt := strings.LastIndexByte(identity, '<'); lt >= 0 {
 		if gt := strings.LastIndexByte(identity[lt:], '>'); gt >= 0 {
 			signature.Email = identity[lt+1 : lt+gt]
@@ -118,6 +122,13 @@ func parseSignature(value string) (parsedSignature, error) {
 
 	signature.When = time.Unix(seconds, 0).In(parseTimezone(timezone))
 	return signature, nil
+}
+
+// toValidUTF8 replaces every invalid UTF-8 sequence in s with U+FFFD. Git
+// allows arbitrary bytes in identities, ref names and paths, but the database
+// columns they are stored in only accept valid UTF-8.
+func toValidUTF8(s string) string {
+	return strings.ToValidUTF8(s, "\uFFFD")
 }
 
 // parseTimezone converts a git timezone such as "+0800" into a fixed zone so
