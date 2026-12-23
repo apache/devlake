@@ -158,6 +158,82 @@ func TestHistoryIncremental(t *testing.T) {
 	assertSameTime(t, day(4), status3["3:B:2026-11-03"].EndDate)
 }
 
+// TestHistoryIncrementalClockSkewAndBoardJoin covers two issues that are not written again
+// between the runs: one whose updated_date is ahead of DevLake's clock (a data source clock ahead,
+// or another pipeline writing the issue after this run took its now), whose open rows must still
+// move, and one that joins the board, which must get its history.
+func TestHistoryIncrementalClockSkewAndBoardJoin(t *testing.T) {
+	var plugin impl.IssueTrace
+	dataflowTester := e2ehelper.NewDataFlowTester(t, "issue_trace", plugin)
+	taskData := &tasks.TaskData{
+		Options:     tasks.Options{Plugin: "jira", ProjectName: "inc", ScopeIds: []string{incBoard}},
+		ScopeIds:    []string{incBoard},
+		ProjectName: "inc",
+	}
+	dataflowTester.FlushTabler(&coremodels.SubtaskState{})
+	dataflowTester.FlushTabler(&ticket.BoardIssue{})
+	dataflowTester.FlushTabler(&ticket.Issue{})
+	dataflowTester.FlushTabler(&ticket.IssueChangelogs{})
+	dataflowTester.FlushTabler(&models.IssueStatusHistory{})
+	dataflowTester.FlushTabler(&models.IssueAssigneeHistory{})
+
+	db := dataflowTester.Db
+	const ahead, joiner = "inc:Issue:4", "inc:Issue:5"
+	day := func(d int) time.Time { return time.Date(2026, 11, d, 10, 0, 0, 0, time.UTC) }
+	lastWeek := time.Now().Add(-7 * 24 * time.Hour)
+	inTwoHours := time.Now().Add(2 * time.Hour)
+	for _, id := range []string{ahead, joiner} {
+		created, updated := day(1), day(5)
+		if id == ahead {
+			updated = inTwoHours
+		}
+		require.NoError(t, db.Create(&ticket.Issue{
+			DomainEntity: domainlayer.DomainEntity{
+				Id:        id,
+				NoPKModel: common.NoPKModel{CreatedAt: lastWeek, UpdatedAt: lastWeek},
+			},
+			Status: "B", OriginalStatus: "B", AssigneeId: "y",
+			CreatedDate: &created, UpdatedDate: &updated,
+		}).Error)
+		for i, field := range []string{"status", "assignee"} {
+			from, to := "A", "B"
+			if field == "assignee" {
+				from, to = "x", "y"
+			}
+			require.NoError(t, db.Create(&ticket.IssueChangelogs{
+				DomainEntity: domainlayer.DomainEntity{Id: fmt.Sprintf("%s:Log:%d", id, i)},
+				IssueId:      id, FieldName: field,
+				OriginalFromValue: from, OriginalToValue: to, FromValue: from, ToValue: to,
+				CreatedDate: day(3),
+			}).Error)
+		}
+	}
+	require.NoError(t, db.Create(&ticket.BoardIssue{BoardId: incBoard, IssueId: ahead}).Error)
+
+	runBoth := func() {
+		runKeepingState(t, dataflowTester, tasks.ConvertIssueStatusHistoryMeta, taskData)
+		runKeepingState(t, dataflowTester, tasks.ConvertIssueAssigneeHistoryMeta, taskData)
+	}
+	runBoth()
+	assert.Equal(t, []string{"4:A:2026-11-01", "4:B:2026-11-03"}, keys(statusRows(t, dataflowTester)))
+
+	time.Sleep(1100 * time.Millisecond) // MySQL keeps timestamps to the second
+	require.NoError(t, db.Create(&ticket.BoardIssue{BoardId: incBoard, IssueId: joiner}).Error)
+	before2 := time.Now().Truncate(time.Second)
+	runBoth()
+
+	status := statusRows(t, dataflowTester)
+	assert.Equal(t, []string{"4:A:2026-11-01", "4:B:2026-11-03", "5:A:2026-11-01", "5:B:2026-11-03"}, keys(status))
+	assertOpen(t, status["4:B:2026-11-03"].EndDate, before2)
+	assert.InDelta(t, minutesSince(day(3), *status["4:B:2026-11-03"].EndDate), status["4:B:2026-11-03"].StatusTimeMinutes, 1)
+	assertSameTime(t, day(3), status["4:A:2026-11-01"].EndDate, "a closed row stays closed")
+	assertOpen(t, status["5:B:2026-11-03"].EndDate, before2)
+	assignees := assigneeRows(t, dataflowTester)
+	assert.Equal(t, []string{"4:x:2026-11-01", "4:y:2026-11-03", "5:x:2026-11-01", "5:y:2026-11-03"}, keys(assignees))
+	assertOpen(t, assignees["4:y:2026-11-03"].EndDate, before2)
+	assertSameTime(t, day(3), assignees["4:x:2026-11-01"].EndDate)
+}
+
 func runKeepingState(t *testing.T, dataflowTester *e2ehelper.DataFlowTester, subtaskMeta plugin.SubTaskMeta, taskData interface{}) {
 	t.Helper()
 	subtaskCtx := contextimpl.NewStandaloneSubTaskContext(
