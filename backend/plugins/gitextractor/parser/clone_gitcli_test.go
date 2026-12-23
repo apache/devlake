@@ -108,6 +108,76 @@ func newTestCloner(t *testing.T, remoteDir string, since time.Time) *GitcliClone
 	}
 }
 
+func TestSSHProxyCommand(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		proxy string
+		want  string
+	}{
+		{"DNS host", "http://proxy.example.com:3128", "GIT_SSH_COMMAND=ssh -o 'ProxyCommand=corkscrew proxy.example.com 3128 %h %p'"},
+		{"internal hostname", "http://proxy-service:8080/", "GIT_SSH_COMMAND=ssh -o 'ProxyCommand=corkscrew proxy-service 8080 %h %p'"},
+		{"IPv6", "http://[::1]:3128", "GIT_SSH_COMMAND=ssh -o 'ProxyCommand=corkscrew ::1 3128 %h %p'"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cloner := newTestCloner(t, "", time.Now())
+			cloner.remoteUrl = "ssh://git@example.com/repo.git"
+			skip := false
+			cloner.taskData.Options.SkipCommitStat = &skip
+			cloner.taskData.Options.Proxy = tc.proxy
+			require.NoError(t, cloner.prepareSync())
+			assert.Contains(t, cloner.syncEnvs, tc.want)
+			// Git's shell must hand ssh one intact -o option.
+			command := strings.TrimPrefix(tc.want, "GIT_SSH_COMMAND=")
+			cmd := exec.Command("sh", "-c", `ssh() { test "$#" -eq 2 && test "$1" = -o && test "$2" = "$EXPECTED"; }; `+command)
+			cmd.Env = append(os.Environ(), "EXPECTED="+strings.TrimSuffix(strings.SplitN(command, " '", 2)[1], "'"))
+			require.NoError(t, cmd.Run())
+		})
+	}
+}
+
+func TestSSHProxyCommandRejectsUnsafeOrMalformedURLs(t *testing.T) {
+	for _, proxy := range []string{
+		"http://$(id):3128",
+		"http://proxy\";id;\".example:3128",
+		"http://proxy:$(id)",
+		"http://proxy:3128;id",
+		"http://proxy:3128/;id",
+		"http://proxy:3128?command=id",
+		"http://proxy:3128?",
+		"http://proxy:3128#",
+		"http://user:pass@proxy:3128",
+		"http://proxy",
+		"http://:3128",
+		"http://proxy:0",
+		"http://proxy:65536",
+		"http://proxy:abc",
+		"http://-proxy:3128",
+		"http://proxy..example:3128",
+		"http://proxy_service:3128",
+		"http://proxy.example.com.:3128",
+		"proxy:3128",
+	} {
+		t.Run(proxy, func(t *testing.T) {
+			cloner := newTestCloner(t, "", time.Now())
+			cloner.remoteUrl = "ssh://git@example.com/repo.git"
+			skip := false
+			cloner.taskData.Options.SkipCommitStat = &skip
+			cloner.taskData.Options.Proxy = proxy
+			require.Error(t, cloner.prepareSync())
+			assert.Empty(t, cloner.syncEnvs)
+		})
+	}
+}
+
+func TestShellQuoteSSHKeyPath(t *testing.T) {
+	// TMPDIR is configurable and its path is also interpolated into GIT_SSH_COMMAND.
+	path := "/tmp/key dir'$(id)/pk"
+	assert.Equal(t, `'/tmp/key dir'\''$(id)/pk'`, shellQuote(path))
+	cmd := exec.Command("sh", "-c", "set -- "+shellQuote(path)+"; test \"$#\" -eq 1 && test \"$1\" = \"$EXPECTED\"")
+	cmd.Env = append(os.Environ(), "EXPECTED="+path)
+	require.NoError(t, cmd.Run())
+}
+
 func hasObject(dir, sha string) bool {
 	cmd := exec.Command("git", "--git-dir="+dir, "cat-file", "-e", sha)
 	cmd.Dir = dir
