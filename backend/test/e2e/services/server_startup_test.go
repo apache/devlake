@@ -20,6 +20,8 @@ package services
 import (
 	"testing"
 
+	"github.com/apache/devlake/core/dal"
+	"github.com/apache/devlake/core/models"
 	"github.com/apache/devlake/core/plugin"
 	ae "github.com/apache/devlake/plugins/ae/impl"
 	bamboo "github.com/apache/devlake/plugins/bamboo/impl"
@@ -59,6 +61,19 @@ func TestStartup(t *testing.T) {
 	client := helper.StartDevLakeServer(t, loadGoPlugins())
 	projects := client.ListProjects()
 	require.Equal(t, 0, int(projects.Count))
+
+	if db := client.GetDal(); db.Dialect() == "postgres" {
+		// Check the holder from another connection without disturbing its snapshot.
+		locks, err := db.Count(
+			dal.From("pg_locks l"),
+			dal.Join("JOIN pg_stat_activity a ON a.pid = l.pid"),
+			dal.Where("a.datname = current_database() AND l.relation = to_regclass(?)", models.LockingStub{}.TableName()),
+			dal.Where("l.granted AND l.mode = 'ExclusiveLock'"),
+			dal.Where("a.backend_xid IS NULL AND a.backend_xmin IS NULL"),
+		)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, locks, "the instance lock must be held without pinning the vacuum horizon")
+	}
 }
 
 func loadGoPlugins() []plugin.PluginMeta {
