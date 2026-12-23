@@ -44,6 +44,12 @@ var fullHistoryHelpers = map[string]bool{
 	"NewDataEnricher":  true,
 }
 
+// fullHistoryBaselineEntries is the number of "baseline" entries in fullHistoryListFile. The bucket is
+// closed: a new full-history subtask has to be reviewed and listed as small or debt, so the test fails
+// when there are more baseline entries than this, and asks for this number to be lowered when an
+// entry was reviewed or removed, so that it only ever shrinks.
+const fullHistoryBaselineEntries = 293
+
 // fullHistoryCategories are the allowed values of the second column of fullHistoryListFile.
 var fullHistoryCategories = map[string]string{
 	"small":    "reviewed: the input stays small however old the scope gets (metadata, users, boards, ...)",
@@ -91,7 +97,7 @@ func TestNoNewFullHistorySubtasks(t *testing.T) {
 
 Please build them on api.NewStatefulApiExtractor or api.NewStatefulDataConverter so that a run only processes
 the rows that changed since the previous run. If the input of the subtask stays small however old the scope gets,
-add it to plugins/%s as "small <plugin>/<subtask name>  # reason" instead.`,
+add it to plugins/%s as "small <plugin>/<subtask name>  # reason" instead ("baseline" is closed to new entries).`,
 			len(unlisted), strings.Join(unlisted, "\n\t"), fullHistoryListFile)
 	}
 	if len(stale) > 0 {
@@ -103,6 +109,16 @@ add it to plugins/%s as "small <plugin>/<subtask name>  # reason" instead.`,
 	counts := map[string]int{}
 	for _, category := range listed {
 		counts[category]++
+	}
+	switch {
+	case counts["baseline"] > fullHistoryBaselineEntries:
+		t.Errorf(`plugins/%s has %d "baseline" entries, at most %d are allowed: baseline is closed.
+Please review the new entries and list them as "small" (the input stays small however old the scope gets) or
+"debt" (it grows with the history of the scope), or build the subtasks on api.NewStatefulApiExtractor or
+api.NewStatefulDataConverter.`, fullHistoryListFile, counts["baseline"], fullHistoryBaselineEntries)
+	case counts["baseline"] < fullHistoryBaselineEntries:
+		t.Errorf(`plugins/%s has %d "baseline" entries: please lower fullHistoryBaselineEntries in %s from %d to %d.`,
+			fullHistoryListFile, counts["baseline"], "full_history_test.go", fullHistoryBaselineEntries, counts["baseline"])
 	}
 	t.Logf("full-history subtasks: %d small, %d debt, %d baseline (not reviewed yet)", counts["small"], counts["debt"], counts["baseline"])
 }

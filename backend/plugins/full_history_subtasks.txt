@@ -22,9 +22,15 @@
 # Format: <category> <plugin>/<subtask name>  # what the input is
 #   small     reviewed: the input stays small however old the scope gets
 #   debt      reviewed: the input grows with the history of the scope; should become incremental
-#   baseline  existed when this check was introduced and has not been reviewed yet
+#   baseline  existed when this check was introduced and has not been reviewed yet. Closed: no new
+#             entries, the test fails when there are more than fullHistoryBaselineEntries. Review an
+#             entry by moving it to small or debt (or making the subtask incremental).
 #
 # Making a subtask incremental? Delete its line, the test fails until you do.
+#
+# The check looks at constructors, not behaviour: a subtask is listed by the constructor it calls. A
+# stateful convertor whose input comes from a full-history extractor still processes everything; the
+# extractor's own line covers that.
 
 baseline ae/extractCommits
 baseline ae/extractProject
@@ -167,8 +173,8 @@ baseline incidentio/convertIncidentTypes
 baseline incidentio/convertIncidents
 baseline incidentio/extractIncidentTypes
 baseline incidentio/extractIncidents
-debt     issue_trace/ConvertIssueAssigneeHistory  # all changelogs of the board
-debt     issue_trace/ConvertIssueStatusHistory  # all changelogs of the board
+debt     issue_trace/ConvertIssueAssigneeHistory  # rewrites the open rows of every issue of the board on every run
+debt     issue_trace/ConvertIssueStatusHistory  # rewrites the open rows of every issue of the board on every run
 baseline jenkins/convertBuildRepos
 baseline jenkins/convertBuildsToCICD
 baseline jenkins/convertJobs
