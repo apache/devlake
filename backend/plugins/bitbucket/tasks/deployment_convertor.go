@@ -87,6 +87,11 @@ func ConvertDeployments(taskCtx plugin.SubTaskContext) errors.Error {
 			if bitbucketDeployment.CreatedOn != nil {
 				createdAt = *bitbucketDeployment.CreatedOn
 			}
+			// COMPLETED only says the deployment ended; Result says how
+			outcome := bitbucketDeployment.Result
+			if outcome == "" && bitbucketDeployment.Status != models.COMPLETED {
+				outcome = bitbucketDeployment.Status
+			}
 			domainDeployCommit := &devops.CicdDeploymentCommit{
 				DomainEntity: domainlayer.DomainEntity{
 					Id: idGen.Generate(data.Options.ConnectionId, bitbucketDeployment.BitbucketId),
@@ -94,10 +99,11 @@ func ConvertDeployments(taskCtx plugin.SubTaskContext) errors.Error {
 				CicdScopeId: repoId,
 				Name:        bitbucketDeployment.Name,
 				Result: devops.GetResult(&devops.ResultRule{
-					Success: []string{models.COMPLETED, models.SUCCESSFUL},
-					Failure: []string{models.FAILED, models.STOPPED, models.CANCELLED},
+					Success: []string{models.SUCCESSFUL},
+					Failure: []string{models.FAILED, models.ERROR, models.STOPPED, models.CANCELLED},
 					Default: devops.RESULT_DEFAULT,
-				}, bitbucketDeployment.Status),
+				}, outcome),
+				OriginalResult: bitbucketDeployment.Result,
 				Status: devops.GetStatus(&devops.StatusRule{
 					Done:       []string{models.COMPLETED, models.SUCCESSFUL, models.FAILED, models.STOPPED, models.CANCELLED},
 					InProgress: []string{models.IN_PROGRESS},
