@@ -66,6 +66,15 @@ func (p *sharedPacer) Wait(ctx context.Context) error {
 	}
 }
 
+// pauseUntil gives out no slot before end, keeping the later end when pauses overlap.
+func (p *sharedPacer) pauseUntil(end time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if end.After(p.next) {
+		p.next = end
+	}
+}
+
 func (p *sharedPacer) setInterval(interval time.Duration) {
 	p.mu.Lock()
 	p.interval = interval
