@@ -284,6 +284,22 @@ const renderCollapseItems = ({
             />
             for calculation
           </div>
+          <div style={{ marginTop: 16 }}>
+            <span>Treat accounts whose name matches</span>
+            <Input
+              style={{ margin: '0 8px', width: 200 }}
+              placeholder="(?i)^review bot$"
+              value={transformation.botNamePattern ?? ''}
+              onChange={(e) =>
+                onChangeTransformation({
+                  ...transformation,
+                  botNamePattern: e.target.value,
+                })
+              }
+            />
+            <span>as bots </span>
+            <HelpTooltip content="A review bot that posts through an ordinary Bitbucket account. Its pull request comments do not count as the first review in PR pickup and review times. This applies to all accounts of the connection." />
+          </div>
         </>
       ),
     },

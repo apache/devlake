@@ -18,7 +18,10 @@ limitations under the License.
 package tasks
 
 import (
+	"fmt"
 	"reflect"
+	"regexp"
+	"slices"
 
 	"github.com/apache/devlake/core/dal"
 	"github.com/apache/devlake/core/errors"
@@ -45,7 +48,15 @@ func ConvertAccounts(taskCtx plugin.SubTaskContext) errors.Error {
 	rawDataSubTaskArgs, data := CreateRawDataSubTaskArgs(taskCtx, RAW_ACCOUNT_TABLE)
 	db := taskCtx.GetDal()
 
-	cursor, err := db.Cursor(dal.From(&bitbucketModels.BitbucketAccount{}))
+	isBotName, err := botNameMatcher(db, data.Options.ConnectionId)
+	if err != nil {
+		return err
+	}
+
+	cursor, err := db.Cursor(
+		dal.From(&bitbucketModels.BitbucketAccount{}),
+		dal.Where("connection_id = ?", data.Options.ConnectionId),
+	)
 	if err != nil {
 		return err
 	}
@@ -64,6 +75,7 @@ func ConvertAccounts(taskCtx plugin.SubTaskContext) errors.Error {
 				UserName:     bitbucketUser.UserName,
 				FullName:     bitbucketUser.DisplayName,
 				AvatarUrl:    bitbucketUser.AvatarUrl,
+				IsBot:        isBotName(bitbucketUser.DisplayName) || isBotName(bitbucketUser.UserName),
 			}
 			return []interface{}{
 				domainUser,
@@ -75,4 +87,26 @@ func ConvertAccounts(taskCtx plugin.SubTaskContext) errors.Error {
 	}
 
 	return converter.Execute()
+}
+
+// botNameMatcher tells whether a name matches the botNamePattern of any scope config of the connection. Accounts belong
+// to the connection and are converted once per repository, so using only the repository's own scope config would let the
+// repository converted last decide.
+func botNameMatcher(db dal.Dal, connectionId uint64) (func(name string) bool, errors.Error) {
+	var scopeConfigs []bitbucketModels.BitbucketScopeConfig
+	err := db.All(&scopeConfigs, dal.Where("connection_id = ? AND bot_name_pattern <> ''", connectionId))
+	if err != nil {
+		return nil, err
+	}
+	patterns := make([]*regexp.Regexp, 0, len(scopeConfigs))
+	for _, scopeConfig := range scopeConfigs {
+		pattern, err := regexp.Compile(scopeConfig.BotNamePattern)
+		if err != nil {
+			return nil, errors.BadInput.Wrap(err, fmt.Sprintf("invalid value for `botNamePattern` in scope config %q", scopeConfig.Name))
+		}
+		patterns = append(patterns, pattern)
+	}
+	return func(name string) bool {
+		return name != "" && slices.ContainsFunc(patterns, func(p *regexp.Regexp) bool { return p.MatchString(name) })
+	}, nil
 }

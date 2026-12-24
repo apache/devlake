@@ -33,6 +33,10 @@ type BitbucketScopeConfig struct {
 	IssueStatusInProgress string `mapstructure:"issueStatusInProgress,omitempty" json:"issueStatusInProgress" gorm:"type:varchar(255)"`
 	IssueStatusDone       string `mapstructure:"issueStatusDone,omitempty" json:"issueStatusDone" gorm:"type:varchar(255)"`
 	IssueStatusOther      string `mapstructure:"issueStatusOther,omitempty" json:"issueStatusOther" gorm:"type:varchar(255)"`
+
+	// BotNamePattern marks an account as a bot when its display name or user name matches, for review bots that post
+	// through an ordinary user. It applies to every account of the connection.
+	BotNamePattern string `mapstructure:"botNamePattern,omitempty" json:"botNamePattern" gorm:"type:varchar(255)"`
 }
 
 func (BitbucketScopeConfig) TableName() string {

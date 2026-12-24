@@ -72,6 +72,7 @@ export const BitbucketConfig: IPluginConfig = {
       issueStatusInProgress: '',
       issueStatusDone: 'closed',
       issueStatusOther: 'on hold,wontfix,duplicate,invalid',
+      botNamePattern: '',
       deploymentPattern: '',
       productionPattern: '',
       refdiff: {
