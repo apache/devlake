@@ -13,11 +13,16 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
+from urllib.parse import parse_qs, urlsplit
+
 import pytest
+import requests
 
 import pydevlake.domain_layer.code as code
 import pydevlake.domain_layer.devops as devops
 from azuredevops.main import AzureDevOpsPlugin
+from azuredevops.streams.pull_requests import GitPullRequests
 from pydevlake.testing import assert_stream_convert, ContextBuilder
 
 
@@ -228,6 +233,38 @@ def test_jobs_stream(context):
         cicd_scope_id=context.scope.domain_id()
     )
     assert_stream_convert(AzureDevOpsPlugin, 'jobs', raw, expected, context)
+
+
+@pytest.mark.parametrize("total, offsets", [(0, [0]), (100, [0, 100]), (205, [0, 100, 200])])
+def test_pull_request_pages(context, monkeypatch, total, offsets):
+    context.scope.org_id = 'org'
+    context.scope.project_id = 'project'
+    context.scope.id = 'repo'
+    urls = []
+
+    def send(session, request, **kwargs):
+        assert len(urls) < len(offsets)
+        query = parse_qs(urlsplit(request.url).query)
+        assert query['searchCriteria.status'] == ['all']
+        assert query['api-version'] == ['7.0']
+        assert query['$top'] == ['100']
+        start = int(query['$skip'][0])
+        assert start == offsets[len(urls)]
+        urls.append(request.url)
+        items = [{'pullRequestId': i} for i in range(start, min(total, start + 100))]
+        response = requests.Response()
+        response.status_code = 200
+        response._content = json.dumps({'count': len(items), 'value': items}).encode()
+        return response
+
+    monkeypatch.setattr(requests.Session, 'send', send)
+    stream = GitPullRequests('azuredevops')
+    rows = [row for row, _ in stream.collect({}, context)]
+
+    assert [row['pullRequestId'] for row in rows] == list(range(total))
+    assert len(urls) == len(offsets)
+    for row in rows:
+        assert row['x_request_url'] == urls[row['pullRequestId'] // 100]
 
 
 def test_pull_requests_stream(context):
