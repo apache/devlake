@@ -13,9 +13,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
 from contextlib import contextmanager
 from typing import Iterator
 from unittest.mock import MagicMock, Mock, patch
+
+import pytest
+from pydevlake.api import Response
 
 from redmine.api import RedmineAPI, _ISSUE_SORT_UPDATED_ON
 
@@ -69,6 +73,31 @@ class PatchedRedmineAPI:
 def _patched_api() -> Iterator[PatchedRedmineAPI]:
     with PatchedRedmineAPI() as api:
         yield api
+
+
+@pytest.mark.parametrize('resource, args', [
+    ('projects', ()),
+    ('issues', ('1',)),
+    ('time_entries', ('1',)),
+])
+def test_pagination_stops_on_empty_page_with_remaining_total(resource, args):
+    connection = MagicMock(endpoint='https://redmine.example.com')
+    offsets = []
+
+    def send(request):
+        offset = request.query_args.get('offset', 0)
+        assert offset not in offsets, f'Repeated offset {offset}'
+        offsets.append(offset)
+        # Short pages can still have more results. Only the empty page ends iteration.
+        items = [{'id': offset + 1}] if offset < 2 else []
+        body = {resource: items, 'offset': offset, 'limit': 100, 'total_count': 3}
+        return Response(request, 200, json.dumps(body).encode())
+
+    with RedmineAPI(connection) as api, patch.object(api, '_send_request', side_effect=send):
+        pages = getattr(api, resource)(*args)
+        assert [item['id'] for item in pages] == [1, 2]
+
+    assert offsets == [0, 1, 2]
 
 
 def test_iter_issues_stops_after_limit_on_single_page():

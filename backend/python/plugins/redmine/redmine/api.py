@@ -32,6 +32,9 @@ class RedminePaginator(Paginator):
     def get_next_page_id(self, response) -> Optional[int]:
         data = response.json
         items = self.get_items(response)
+        # An empty page cannot advance the offset, even if the count says more remain.
+        if not items:
+            return None
         total = data.get('total_count', 0)
         offset = data.get('offset', 0)
         next_offset = offset + len(items)
