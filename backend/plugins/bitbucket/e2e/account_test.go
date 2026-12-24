@@ -44,6 +44,7 @@ func TestAccountDataFlow(t *testing.T) {
 
 	// verify extraction
 	dataflowTester.FlushTabler(&models.BitbucketAccount{})
+	dataflowTester.FlushTabler(&models.BitbucketScopeConfig{})
 	dataflowTester.FlushTabler(&models.BitbucketIssue{})
 	dataflowTester.FlushTabler(&models.BitbucketPullRequest{})
 	dataflowTester.Subtask(tasks.ExtractApiIssuesMeta, taskData)
