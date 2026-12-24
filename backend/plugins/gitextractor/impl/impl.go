@@ -25,6 +25,8 @@ import (
 	"github.com/apache/devlake/core/errors"
 	"github.com/apache/devlake/core/plugin"
 	helper "github.com/apache/devlake/helpers/pluginhelper/api"
+	"github.com/apache/devlake/plugins/gitextractor/models"
+	"github.com/apache/devlake/plugins/gitextractor/models/migrationscripts"
 	"github.com/apache/devlake/plugins/gitextractor/parser"
 	"github.com/apache/devlake/plugins/gitextractor/tasks"
 	giturls "github.com/chainguard-dev/git-urls"
@@ -44,7 +46,13 @@ type DynamicGitUrl interface {
 }
 
 func (p GitExtractor) GetTablesInfo() []dal.Tabler {
-	return []dal.Tabler{}
+	return []dal.Tabler{
+		&models.RepoState{},
+	}
+}
+
+func (p GitExtractor) MigrationScripts() []plugin.MigrationScript {
+	return migrationscripts.All()
 }
 
 func (p GitExtractor) Description() string {

@@ -31,6 +31,7 @@ import (
 	"github.com/apache/devlake/helpers/unithelper"
 	mockdal "github.com/apache/devlake/mocks/core/dal"
 	mockplugin "github.com/apache/devlake/mocks/core/plugin"
+	gitmodels "github.com/apache/devlake/plugins/gitextractor/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -214,7 +215,11 @@ func TestFullCloneSavesSubtaskState(t *testing.T) {
 
 	db := new(mockdal.Dal)
 	db.On("First", mock.Anything, mock.Anything).Return(nil).Once()
-	db.On("CreateOrUpdate", mock.Anything, mock.Anything).Return(nil).Once()
+	var digests []string
+	db.On("CreateOrUpdate", mock.AnythingOfType("*models.RepoState"), mock.Anything).Return(nil).Run(func(args mock.Arguments) {
+		digests = append(digests, args.Get(0).(*gitmodels.RepoState).RefsDigest)
+	}).Twice()
+	db.On("CreateOrUpdate", mock.AnythingOfType("*models.SubtaskState"), mock.Anything).Return(nil).Once()
 	taskCtx := new(mockplugin.TaskContext)
 	taskCtx.On("SyncPolicy").Return(&models.SyncPolicy{})
 	taskCtx.On("GetName").Return("gitextractor")
@@ -228,9 +233,12 @@ func TestFullCloneSavesSubtaskState(t *testing.T) {
 	})
 	require.NoError(t, err)
 	cloner.stateManager = stateManager
+	cloner.ctx.(*mockplugin.SubTaskContext).On("GetDal").Return(db)
+	cloner.refsDigest = "digest"
 
 	require.NoError(t, cloner.CloneRepo())
 	require.NoError(t, cloner.CloseRepo())
+	assert.Equal(t, []string{"", "digest"}, digests, "a run counts as unfinished until everything is stored")
 	db.AssertExpectations(t)
 }
 

@@ -19,20 +19,26 @@ package parser
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"net/url"
 	"os"
 	"os/exec"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/apache/devlake/core/dal"
 	"github.com/apache/devlake/core/errors"
 	"github.com/apache/devlake/core/log"
+	"github.com/apache/devlake/core/models/domainlayer/code"
 	"github.com/apache/devlake/core/plugin"
 	"github.com/apache/devlake/helpers/pluginhelper/api"
+	"github.com/apache/devlake/plugins/gitextractor/models"
 	giturls "github.com/chainguard-dev/git-urls"
 	"github.com/go-playground/validator/v10"
 )
@@ -44,6 +50,9 @@ var sshProxyValidator = validator.New()
 // maxExtraDeepenRounds caps the extra deepen rounds in deepenUntilSince. The
 // depth doubles every round, so up to 1023 extra generations are covered.
 const maxExtraDeepenRounds = 10
+
+// dbBatchSize bounds the number of parameters of one query.
+const dbBatchSize = 500
 
 // CloneRepoConfig is the configuration for the CloneRepo method
 // the subtask should run in Full Sync mode whenever the configuration is changed
@@ -59,6 +68,9 @@ type GitcliCloner struct {
 	logger           log.Logger
 	stateManager     *api.SubtaskStateManager
 	since            *time.Time
+	refsDigest       string
+	lastRunComplete  bool
+	intermediaryDir  string
 	remoteUrl        string
 	localDir         string
 	success          bool
@@ -229,9 +241,66 @@ func (g *GitcliCloner) IsIncremental() bool {
 	return false
 }
 
+// Unchanged tells whether every branch and tag is where the last complete run found it, so there is nothing to clone.
+func (g *GitcliCloner) Unchanged() (bool, errors.Error) {
+	output, err := g.gitOutputIn("", nil, "ls-remote", "--symref", g.remoteUrl, "HEAD", "refs/heads/*", "refs/tags/*")
+	if err != nil {
+		g.logger.Warn(err, "failed to list the remote branches and tags")
+		return false, nil
+	}
+	g.refsDigest = digestRefs(output)
+	if !g.hasPreviousRun() || g.refsDigest == "" {
+		return false, nil
+	}
+	state := &models.RepoState{}
+	err = g.ctx.GetDal().First(state, dal.Where("repo_id = ?", g.repoId()))
+	if err != nil {
+		if g.ctx.GetDal().IsErrorNotFound(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	g.lastRunComplete = state.RefsDigest != ""
+	if state.RefsDigest != g.refsDigest {
+		return false, nil
+	}
+	// the data of the scope may have been deleted since
+	count, err := g.ctx.GetDal().Count(dal.From(&code.Ref{}), dal.Where("repo_id = ?", g.repoId()))
+	return count > 0, err
+}
+
+// digestRefs returns a digest of the output of `git ls-remote`, or "" for a repository without branches and tags.
+func digestRefs(output string) string {
+	if !strings.Contains(output, "\trefs/") {
+		return ""
+	}
+	digest := sha256.Sum256([]byte(output))
+	return hex.EncodeToString(digest[:])
+}
+
+// hasPreviousRun tells whether an earlier run stored this repository with the same settings. Without one, since is
+// only the start date of the project.
+func (g *GitcliCloner) hasPreviousRun() bool {
+	return g.stateManager != nil && g.stateManager.IsIncremental()
+}
+
+func (g *GitcliCloner) repoId() string {
+	return g.taskData.Options.RepoId
+}
+
 func (g *GitcliCloner) CloneRepo() errors.Error {
-	if g.since == nil {
-		// full sync
+	// no digest means a run is on its way or did not finish
+	if err := g.saveRepoState(""); err != nil {
+		return err
+	}
+	defer func() {
+		if g.intermediaryDir != "" {
+			_ = os.RemoveAll(g.intermediaryDir) // CWE-459: ensure cleanup on all exit paths
+		}
+	}()
+	if g.since == nil || g.hasPreviousRun() {
+		// Full sync, or a repo that changed since the last run. A shallow clone cuts the history off by date, so it misses
+		// commits made before the last run and pushed after it; the collector picks the new commits instead.
 		if err := g.fullClone(); err != nil {
 			return err
 		}
@@ -258,12 +327,65 @@ func (g *GitcliCloner) CloneRepo() errors.Error {
 	return nil
 }
 
+// CloseRepo remembers how far this run came. Call it only after everything was stored: the next run starts there.
 func (g *GitcliCloner) CloseRepo() errors.Error {
 	if g.success {
 		g.logger.Info("save state")
+		if err := g.saveRepoState(g.refsDigest); err != nil {
+			return err
+		}
 		return g.stateManager.Close()
 	}
 	return nil
+}
+
+func (g *GitcliCloner) saveRepoState(refsDigest string) errors.Error {
+	if g.stateManager == nil {
+		return nil
+	}
+	return g.ctx.GetDal().CreateOrUpdate(&models.RepoState{RepoId: g.repoId(), RefsDigest: refsDigest})
+}
+
+// NewCommits returns those of the commits that no earlier run stored completely, without the ones from before the start
+// date of the project.
+func (g *GitcliCloner) NewCommits(shas []string) ([]string, errors.Error) {
+	if !g.hasPreviousRun() {
+		return shas, nil
+	}
+	skip := make(map[string]struct{}, len(shas))
+	for start := 0; start < len(shas); start += dbBatchSize {
+		clauses := []dal.Clause{
+			dal.From(&code.RepoCommit{}),
+			dal.Where("repo_id = ? AND commit_sha IN ?", g.repoId(), shas[start:min(start+dbBatchSize, len(shas))]),
+		}
+		if !g.lastRunComplete {
+			// a run that stopped halfway may have stored a commit without its parents; do not trust what it wrote
+			clauses = append(clauses, dal.Where("created_at < ?", g.since))
+		}
+		var stored []string
+		if err := g.ctx.GetDal().Pluck("commit_sha", &stored, clauses...); err != nil {
+			return nil, err
+		}
+		for _, sha := range stored {
+			skip[sha] = struct{}{}
+		}
+	}
+	if syncPolicy := g.ctx.TaskContext().SyncPolicy(); syncPolicy != nil && syncPolicy.TimeAfter != nil {
+		times, err := g.gitOutput(nil, "rev-list", "--all", "--timestamp")
+		if err != nil {
+			return nil, err
+		}
+		for _, line := range strings.Split(times, "\n") {
+			when, sha, _ := strings.Cut(line, " ")
+			if seconds, e := strconv.ParseInt(when, 10, 64); e == nil && seconds < syncPolicy.TimeAfter.Unix() {
+				skip[sha] = struct{}{}
+			}
+		}
+	}
+	return slices.DeleteFunc(shas, func(sha string) bool {
+		_, ok := skip[sha]
+		return ok
+	}), nil
 }
 
 func (g *GitcliCloner) fullClone() errors.Error {
@@ -388,7 +510,7 @@ func (g *GitcliCloner) doubleClone() errors.Error {
 	if e != nil {
 		return errors.Convert(e)
 	}
-	defer os.RemoveAll(intermediaryDir) // CWE-459: ensure cleanup on all exit paths
+	g.intermediaryDir = intermediaryDir // the shallow clone still fetches from it, CloneRepo removes it
 	// step 1: full clone into a intermediary dir
 	backup := g.localDir
 	g.localDir = intermediaryDir
@@ -467,7 +589,11 @@ func (g *GitcliCloner) gitCommand(env []string, dir string, gitcmd string, args 
 // prevents that where it is supported (git 2.45+ and some backports); with older
 // git the fetch uses the same auth and proxy settings as the other fetches.
 func (g *GitcliCloner) gitOutput(stdin []byte, gitcmd string, args ...string) (string, errors.Error) {
-	cmd := g.gitCommand(g.syncEnvs, g.localDir, gitcmd, args...)
+	return g.gitOutputIn(g.localDir, stdin, gitcmd, args...)
+}
+
+func (g *GitcliCloner) gitOutputIn(dir string, stdin []byte, gitcmd string, args ...string) (string, errors.Error) {
+	cmd := g.gitCommand(g.syncEnvs, dir, gitcmd, args...)
 	cmd.Env = append(cmd.Environ(), "GIT_NO_LAZY_FETCH=1")
 	cmd.Stdin = bytes.NewReader(stdin)
 	var stderr bytes.Buffer
