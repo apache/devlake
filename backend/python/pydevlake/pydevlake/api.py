@@ -112,6 +112,8 @@ class APIBase:
         return None
 
     def send(self, request: Request) -> Response:
+        # Retries reuse this request so hooks run only once. Any time-sensitive
+        # headers would need to be refreshed in _send_request on each attempt.
         request: Request = self._apply_hooks(request, self.request_hooks())
         if request is ABORT:
             return ABORT
@@ -307,6 +309,9 @@ class APIException(Exception):
         return f'APIException: {self.response} body: {body}'
 
 
+_MAX_RETRY_WAIT_SECONDS = 60
+
+
 def _retry_after_seconds(value: str) -> float:
     """Retry-After can be delay seconds or an HTTP date (RFC 9110, section 10.2.3)."""
     value = value.strip()
@@ -335,11 +340,17 @@ class API(APIBase):
 
     @response_hook
     def pause_if_too_many_requests(self, response: Response):
-        """Retry a rate-limited request up to three times before handle_error runs."""
+        """Retry up to three times within a shared wait budget for this request."""
+        remaining = _MAX_RETRY_WAIT_SECONDS
         for _ in range(3):
             if response.status != HTTPStatus.TOO_MANY_REQUESTS:
                 break
             delay = _retry_after_seconds(response.headers.get('Retry-After', ''))
+            # Let handle_error surface this 429 rather than retrying too early.
+            if delay > remaining:
+                logger.warning('Rate limit delay of %s seconds exceeds remaining wait of %s seconds', delay, remaining)
+                break
+            remaining -= delay
             logger.warning('Got TOO_MANY_REQUESTS response, sleep %s seconds', delay)
             time.sleep(delay)
             response = self._send_request(response.request)

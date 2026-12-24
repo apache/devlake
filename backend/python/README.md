@@ -471,6 +471,14 @@ Multiple hooks are executed in the order of their declaration.
 The `API` base class declares some hooks that are executed first.
 
 
+#### Rate limits
+
+On HTTP 429, `API` retries the same request up to three times with a total wait
+budget of 60 seconds per request. It uses the `Retry-After` delay or HTTP date,
+defaulting to 60 seconds if the header is missing or invalid. If the next delay
+exceeds the remaining budget, `API` raises `APIException` with the current
+response immediately. Retries do not run request hooks again.
+
 #### Pagination
 
 One usage of a response hook is for handling paginated results.

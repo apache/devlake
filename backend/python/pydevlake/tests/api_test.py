@@ -64,6 +64,41 @@ def test_retry_after(api, sleep, monkeypatch, header, delay):
     assert api.session.send.call_count == 2
 
 
+@pytest.mark.parametrize('header', ['3600', 'Thu, 01 Jan 1970 01:01:00 GMT'])
+def test_long_retry_after_raises_without_sleeping(api, sleep, monkeypatch, header):
+    monkeypatch.setattr('pydevlake.api.time.time', lambda: 60)
+    api.session.send.side_effect = [_response(429, header), _response(200)]
+
+    with pytest.raises(APIException) as exc:
+        api.get('https://example.invalid/items')
+
+    assert exc.value.response.headers['Retry-After'] == header
+    sleep.assert_not_called()
+    assert api.session.send.call_count == 1
+
+
+def test_retry_wait_is_cumulative(api, sleep):
+    api.session.send.side_effect = [_response(429, '40'), _response(429, '21'), _response(200)]
+
+    with pytest.raises(APIException) as exc:
+        api.get('https://example.invalid/items')
+
+    assert exc.value.response.headers['Retry-After'] == '21'
+    sleep.assert_called_once_with(40)
+    assert api.session.send.call_count == 2
+
+
+def test_retry_wait_can_use_the_full_budget_per_request(api, sleep):
+    api.session.send.side_effect = [
+        _response(429, '40'), _response(429, '20'), _response(200),
+        _response(429), _response(200),
+    ]
+
+    assert api.get('https://example.invalid/items').status == 200
+    assert api.get('https://example.invalid/other').status == 200
+    assert sleep.call_args_list == [call(40), call(20), call(60)]
+
+
 def test_retry_preserves_page_and_applies_pagination_once(api, sleep, monkeypatch):
     monkeypatch.setattr(API, 'paginator', TokenPaginator('items', 'next', 'cursor'))
     api.session.send.side_effect = [
