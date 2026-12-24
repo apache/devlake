@@ -32,15 +32,24 @@ class GitPullRequests(Stream):
     def collect(self, state, context) -> Iterable[tuple[object, dict]]:
         api = AzureDevOpsAPI(context.connection)
         repo: GitRepository = context.scope
-        response = api.git_repo_pull_requests(repo.org_id, repo.project_id, repo.id)
-        for raw_pr in response:
-            raw_pr["x_request_url"] = response.get_url_with_query_string()
-            raw_pr["x_request_input"] = {
-                "OrgId": repo.org_id,
-                "ProjectId": repo.project_id,
-                "RepoId": repo.id,
-            }
-            yield raw_pr, state
+        # The pull requests endpoint uses $skip and $top instead of a continuation token.
+        page_size = 100
+        skip = 0
+        while True:
+            page = api.git_repo_pull_requests(repo.org_id, repo.project_id, repo.id, skip=skip, top=page_size)
+            items = page.items
+            url = page.get_url_with_query_string()
+            for raw_pr in items:
+                raw_pr["x_request_url"] = url
+                raw_pr["x_request_input"] = {
+                    "OrgId": repo.org_id,
+                    "ProjectId": repo.project_id,
+                    "RepoId": repo.id,
+                }
+                yield raw_pr, state
+            if len(items) < page_size:
+                break
+            skip += len(items)
 
     def convert(self, pr: GitPullRequest, ctx):
         repo_id = ctx.scope.domain_id()
