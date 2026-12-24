@@ -27,6 +27,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -54,11 +55,14 @@ var _ RepoCollector = (*GitcliRepoCollector)(nil)
 // the previous libgit2 and go-git implementations, so the server no longer
 // needs a git library or cgo.
 type GitcliRepoCollector struct {
-	id      string
-	logger  log.Logger
-	store   models.Store
-	git     *gitRunner
-	cleanup func()
+	id     string
+	logger log.Logger
+	store  models.Store
+	git    *gitRunner
+	// newCommits returns those of the commits that are not stored yet
+	newCommits func(shas []string) ([]string, errors.Error)
+	cleanup    func(stored Stored)
+	stored     Stored
 }
 
 func NewGitcliRepoCollector(localDir string, repoId string, store models.Store, logger log.Logger) (*GitcliRepoCollector, errors.Error) {
@@ -82,7 +86,7 @@ func NewGitcliRepoCollector(localDir string, repoId string, store models.Store, 
 	}, nil
 }
 
-func (r *GitcliRepoCollector) SetCleanUp(f func()) error {
+func (r *GitcliRepoCollector) SetCleanUp(f func(stored Stored)) error {
 	if f != nil {
 		r.cleanup = f
 	}
@@ -90,12 +94,43 @@ func (r *GitcliRepoCollector) SetCleanUp(f func()) error {
 }
 
 func (r *GitcliRepoCollector) Close(ctx context.Context) error {
-	defer func() {
-		if r.cleanup != nil {
-			r.cleanup()
+	err := r.store.Close()
+	if err != nil {
+		r.logger.Error(err, "failed to store the last commits, branches or tags")
+		r.stored = Stored{}
+	}
+	if r.cleanup != nil {
+		r.cleanup(r.stored)
+	}
+	return errors.Convert(err)
+}
+
+// SetNewCommits lets the collector leave out the commits an earlier run stored.
+func (r *GitcliRepoCollector) SetNewCommits(f func(shas []string) ([]string, errors.Error)) {
+	r.newCommits = f
+}
+
+// deleteOtherRefs removes the stored branches or tags of the repo that are not in ids: they no longer exist, or an
+// older run stored them under another name (a shallow clone calls branch x origin/x).
+func (r *GitcliRepoCollector) deleteOtherRefs(db dal.Dal, refType string, ids map[string]struct{}) errors.Error {
+	var stored []string
+	err := db.Pluck("id", &stored, dal.From(&code.Ref{}), dal.Where("repo_id = ? AND ref_type = ?", r.id, refType))
+	if err != nil {
+		return err
+	}
+	gone := slices.DeleteFunc(stored, func(id string) bool {
+		_, ok := ids[id]
+		return ok
+	})
+	for start := 0; start < len(gone); start += dbBatchSize {
+		if err := db.Delete(&code.Ref{}, dal.Where("id IN ?", gone[start:min(start+dbBatchSize, len(gone))])); err != nil {
+			return err
 		}
-	}()
-	return r.store.Close()
+	}
+	if len(gone) > 0 {
+		r.logger.Info("removed %d refs of type %s that no longer exist", len(gone), refType)
+	}
+	return nil
 }
 
 // CollectAll The main parser subtask
@@ -163,6 +198,7 @@ func (r *GitcliRepoCollector) CollectTags(subtaskCtx plugin.SubTaskContext) erro
 	if err != nil {
 		return err
 	}
+	ids := make(map[string]struct{}, len(tags))
 	for _, tag := range tags {
 		commitSha := tag.peeledSha
 		if commitSha == "" {
@@ -178,8 +214,20 @@ func (r *GitcliRepoCollector) CollectTags(subtaskCtx plugin.SubTaskContext) erro
 		if err := r.store.Refs(ref); err != nil {
 			return err
 		}
+		ids[ref.Id] = struct{}{}
 		subtaskCtx.IncProgress(1)
 	}
+	// a shallow clone has only the tags of the commits it fetched
+	shallow, err := r.shallowCommits(subtaskCtx.GetContext())
+	if err != nil {
+		return err
+	}
+	if len(shallow) == 0 {
+		if err := r.deleteOtherRefs(subtaskCtx.GetDal(), TAG, ids); err != nil {
+			return err
+		}
+	}
+	r.stored.Tags = true
 	return nil
 }
 
@@ -193,6 +241,7 @@ func (r *GitcliRepoCollector) CollectBranches(subtaskCtx plugin.SubTaskContext) 
 	if err != nil {
 		return err
 	}
+	ids := make(map[string]struct{}, len(branches))
 	for _, branch := range branches {
 		ref := &code.Ref{
 			DomainEntityExtended: domainlayer.DomainEntityExtended{Id: fmt.Sprintf("%s:%s", r.id, branch.name)},
@@ -205,8 +254,13 @@ func (r *GitcliRepoCollector) CollectBranches(subtaskCtx plugin.SubTaskContext) 
 		if err := r.store.Refs(ref); err != nil {
 			return err
 		}
+		ids[ref.Id] = struct{}{}
 		subtaskCtx.IncProgress(1)
 	}
+	if err := r.deleteOtherRefs(subtaskCtx.GetDal(), BRANCH, ids); err != nil {
+		return err
+	}
+	r.stored.Branches = true
 	return nil
 }
 
@@ -220,15 +274,30 @@ func (r *GitcliRepoCollector) CollectCommits(subtaskCtx plugin.SubTaskContext) (
 		return err
 	}
 	if len(shas) == 0 {
+		r.stored.Commits = true
 		return nil
 	}
 	present := make(map[string]struct{}, len(shas))
 	for _, sha := range shas {
 		present[sha] = struct{}{}
 	}
+	// A shallow boundary commit's parent is not in the object database. Diffing it would produce a full-tree diff, which
+	// is slow and inflates the addition count, so it is skipped entirely.
 	shallow, err := r.shallowCommits(ctx)
 	if err != nil {
 		return err
+	}
+	shas = slices.DeleteFunc(shas, func(sha string) bool {
+		_, ok := shallow[sha]
+		return ok
+	})
+	r.logger.Info("skip %d commits because they are a shallow boundary", len(present)-len(shas))
+	if r.newCommits != nil {
+		total := len(shas)
+		if shas, err = r.newCommits(shas); err != nil {
+			return err
+		}
+		r.logger.Info("%d of %d commits are new", len(shas), total)
 	}
 	var componentMap map[string]*regexp.Regexp
 	if !*taskOpts.SkipCommitFiles {
@@ -264,15 +333,8 @@ func (r *GitcliRepoCollector) CollectCommits(subtaskCtx plugin.SubTaskContext) (
 			default:
 			}
 
-			// A shallow boundary commit's parent is not in the object
-			// database. Diffing it would produce a full-tree diff and inflate
-			// the addition count, so it is skipped entirely.
-			if _, ok := shallow[metadata.Sha]; ok {
-				r.logger.Info("skip commit %s because it is a shallow boundary", metadata.Sha)
-				continue
-			}
-			// The same guard as above, for repositories where the boundary is
-			// not recorded in the shallow file.
+			// The same guard as for the shallow boundary, for repositories where
+			// it is not recorded in the shallow file.
 			if len(metadata.Parents) > 0 {
 				if _, ok := present[metadata.Parents[0]]; !ok {
 					r.logger.Info("skip commit %s because it has no parent commit", metadata.Sha)
@@ -328,6 +390,7 @@ func (r *GitcliRepoCollector) CollectCommits(subtaskCtx plugin.SubTaskContext) (
 			subtaskCtx.IncProgress(1)
 		}
 	}
+	r.stored.Commits = true
 	return nil
 }
 
@@ -667,6 +730,9 @@ func (r *GitcliRepoCollector) branchRefs(ctx context.Context) ([]branchRef, erro
 		fields := strings.SplitN(line, "\x00", 2)
 		if len(fields) != 2 {
 			return nil, fmt.Errorf("unexpected branch ref %q", line)
+		}
+		if fields[0] == "refs/remotes/origin/HEAD" {
+			continue // since git 2.48 a fetch adds it; it points to the default branch and is not one itself
 		}
 		name := strings.TrimPrefix(fields[0], "refs/heads/")
 		name = strings.TrimPrefix(name, "refs/remotes/")
