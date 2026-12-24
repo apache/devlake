@@ -265,3 +265,16 @@ func TestCreateAsyncApiClientParsesRateLimitShared(t *testing.T) {
 	_, err := create("maybe")
 	assert.Error(t, err, "an invalid value is reported instead of silently sharing")
 }
+
+// A pause also holds a caller that was already waiting for its slot, and a shorter pause does not cut it short.
+func TestSharedPacerPauseHoldsWaitingCaller(t *testing.T) {
+	p := &sharedPacer{interval: 100 * time.Millisecond}
+	require.NoError(t, p.Wait(context.Background()))
+	started := time.Now()
+	time.AfterFunc(20*time.Millisecond, func() {
+		p.pauseUntil(started.Add(500 * time.Millisecond))
+		p.pauseUntil(started.Add(200 * time.Millisecond))
+	})
+	require.NoError(t, p.Wait(context.Background()))
+	require.GreaterOrEqual(t, time.Since(started), 500*time.Millisecond)
+}

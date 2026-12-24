@@ -24,6 +24,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/apache/devlake/core/errors"
@@ -47,6 +49,41 @@ type ApiAsyncClient struct {
 }
 
 const defaultTimeout = 120 * time.Second
+
+// rateLimitBackoff is the first wait after a 429 that has no Retry-After; it doubles on each retry.
+var rateLimitBackoff = time.Minute
+
+// maxRetryDelay caps any wait, so a far-off Retry-After cannot hold a pipeline for hours.
+var maxRetryDelay = 15 * time.Minute
+
+// retryDelay returns how long to wait before retrying a response: the server's Retry-After (seconds or an HTTP date)
+// on 429, 503 and 403 (GitHub's secondary limit), else for a 429 a backoff that doubles per attempt, else 0 (retry
+// on the next tick).
+func retryDelay(res *http.Response, attempt int, now time.Time) time.Duration {
+	switch res.StatusCode {
+	case http.StatusTooManyRequests, http.StatusServiceUnavailable, http.StatusForbidden:
+	default:
+		return 0
+	}
+	delay := time.Duration(-1)
+	if v := strings.TrimSpace(res.Header.Get("Retry-After")); v != "" {
+		if secs, err := strconv.ParseInt(v, 10, 64); err == nil && secs >= 0 {
+			delay = time.Duration(min(secs, int64(maxRetryDelay/time.Second))) * time.Second
+		} else if at, err := http.ParseTime(v); err == nil {
+			delay = max(at.Sub(now), 0)
+		}
+	}
+	if delay < 0 {
+		if res.StatusCode != http.StatusTooManyRequests {
+			return 0
+		}
+		delay = maxRetryDelay
+		if attempt < 10 {
+			delay = rateLimitBackoff << attempt
+		}
+	}
+	return min(delay, maxRetryDelay)
+}
 
 // CreateAsyncApiClient creates a new ApiAsyncClient
 func CreateAsyncApiClient(
@@ -205,8 +242,16 @@ func (apiClient *ApiAsyncClient) DoAsync(
 		if needRetry {
 			// check whether we still have retry times and not error from handler and canceled error
 			if retry < apiClient.maxRetry && err != context.Canceled {
-				apiClient.logger.Warn(err, "retry #%d calling %s", retry, path)
+				delay := time.Duration(0)
+				if res != nil {
+					delay = retryDelay(res, retry, time.Now())
+				}
+				apiClient.logger.Warn(err, "retry #%d calling %s in %s", retry, path, delay)
 				retry++
+				// a rate limit pauses every request of the task, not only this one, so the others do not hit it too
+				if delay > 0 {
+					apiClient.PauseFor(delay)
+				}
 				apiClient.NextTick(func() errors.Error {
 					apiClient.SubmitBlocking(request)
 					return nil
