@@ -62,7 +62,7 @@ func ConvertDeployments(taskCtx plugin.SubTaskContext) errors.Error {
 		dal.Select("d.*, p.ref_name"),
 		dal.From("_tool_bitbucket_deployments d"),
 		dal.Join("LEFT JOIN _tool_bitbucket_pipelines p ON (p.connection_id = d.connection_id AND p.bitbucket_id = d.pipeline_id)"),
-		dal.Where("d.connection_id = ? AND p.repo_id = ? ", data.Options.ConnectionId, data.Options.FullName),
+		dal.Where("d.connection_id = ? AND d.repo_id = ?", data.Options.ConnectionId, data.Options.FullName),
 	)
 	if err != nil {
 		return err

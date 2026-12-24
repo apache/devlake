@@ -25,6 +25,7 @@ import (
 type BitbucketDeployment struct {
 	ConnectionId    uint64 `gorm:"primaryKey"`
 	BitbucketId     string `gorm:"primaryKey"`
+	RepoId          string `gorm:"index;type:varchar(255)"`
 	PipelineId      string `gorm:"type:varchar(255)"`
 	StepId          string `gorm:"type:varchar(255)"`
 	Type            string `gorm:"type:varchar(255)"`
