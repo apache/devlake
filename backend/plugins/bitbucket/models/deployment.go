@@ -34,6 +34,7 @@ type BitbucketDeployment struct {
 	Key             string `gorm:"type:varchar(255)"`
 	WebUrl          string `gorm:"type:varchar(255)"`
 	Status          string `gorm:"type:varchar(100)"`
+	Result          string `gorm:"type:varchar(100)"`
 	StateUrl        string `gorm:"type:varchar(255)"`
 	CommitSha       string `gorm:"type:varchar(255)"`
 	CommitUrl       string `gorm:"type:varchar(255)"`
