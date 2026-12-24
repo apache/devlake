@@ -53,6 +53,11 @@ func ConvertPullRequests(taskCtx plugin.SubTaskContext) errors.Error {
 	}
 	defer cursor.Close()
 
+	lineTotals, err := loadPrLineTotals(db, data.Options.ConnectionId, repoId)
+	if err != nil {
+		return err
+	}
+
 	prIdGen := didgen.NewDomainIdGenerator(&models.BitbucketPullRequest{})
 	repoIdGen := didgen.NewDomainIdGenerator(&models.BitbucketRepo{})
 	domainUserIdGen := didgen.NewDomainIdGenerator(&models.BitbucketAccount{})
@@ -87,6 +92,8 @@ func ConvertPullRequests(taskCtx plugin.SubTaskContext) errors.Error {
 				HeadRef:        pr.HeadRef,
 				HeadCommitSha:  pr.HeadCommitSha,
 				MergedByName:   pr.MergedByName,
+				Additions:      lineTotals[pr.BitbucketId].Additions,
+				Deletions:      lineTotals[pr.BitbucketId].Deletions,
 			}
 			switch pr.State {
 			case "OPEN":
@@ -112,4 +119,30 @@ func ConvertPullRequests(taskCtx plugin.SubTaskContext) errors.Error {
 	}
 
 	return converter.Execute()
+}
+
+type prLineTotals struct {
+	PullRequestId int
+	Additions     int
+	Deletions     int
+}
+
+// loadPrLineTotals sums each PR's diffstat file rows; a PR without file rows (not collected, or no diff) is absent and keeps 0.
+func loadPrLineTotals(db dal.Dal, connectionId uint64, repoId string) (map[int]prLineTotals, errors.Error) {
+	var rows []prLineTotals
+	err := db.All(
+		&rows,
+		dal.Select("pull_request_id, SUM(lines_added) AS additions, SUM(lines_removed) AS deletions"),
+		dal.From(&models.BitbucketPrFile{}),
+		dal.Where("connection_id = ? AND repo_id = ?", connectionId, repoId),
+		dal.Groupby("pull_request_id"),
+	)
+	if err != nil {
+		return nil, err
+	}
+	totals := make(map[int]prLineTotals, len(rows))
+	for _, row := range rows {
+		totals[row.PullRequestId] = row
+	}
+	return totals, nil
 }

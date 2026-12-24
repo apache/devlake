@@ -136,7 +136,11 @@ func GetNextPageCustomData(_ *api.RequestData, prevPageResponse *http.Response) 
 	if err != nil {
 		return nil, err
 	}
-	return u.Query()[`page`][0], nil
+	page := u.Query().Get(`page`)
+	if page == `` {
+		return nil, errors.Default.New(fmt.Sprintf("next page link has no page parameter: %s", rawMessages.Next))
+	}
+	return page, nil
 }
 
 func GetTotalPagesFromResponse(res *http.Response, args *api.ApiCollectorArgs) (int, errors.Error) {
@@ -165,6 +169,14 @@ func GetRawMessageFromResponse(res *http.Response) ([]json.RawMessage, errors.Er
 }
 
 func GetPullRequestsIterator(taskCtx plugin.SubTaskContext, sac *api.StatefulApiCollector) (*api.DalCursorIterator, errors.Error) {
+	return getPullRequestsIterator(taskCtx, sac)
+}
+
+func GetOpenAndMergedPullRequestsIterator(taskCtx plugin.SubTaskContext, sac *api.StatefulApiCollector) (*api.DalCursorIterator, errors.Error) {
+	return getPullRequestsIterator(taskCtx, sac, dal.Where("bpr.state IN ?", []string{"OPEN", "MERGED"}))
+}
+
+func getPullRequestsIterator(taskCtx plugin.SubTaskContext, sac *api.StatefulApiCollector, extraClauses ...dal.Clause) (*api.DalCursorIterator, errors.Error) {
 	db := taskCtx.GetDal()
 	data := taskCtx.GetData().(*BitbucketTaskData)
 	clauses := []dal.Clause{
@@ -175,6 +187,7 @@ func GetPullRequestsIterator(taskCtx plugin.SubTaskContext, sac *api.StatefulApi
 			data.Options.FullName, data.Options.ConnectionId,
 		),
 	}
+	clauses = append(clauses, extraClauses...)
 	if sac.IsIncremental() && sac.GetSince() != nil {
 		clauses = append(clauses, dal.Where("bitbucket_updated_at > ?", *sac.GetSince()))
 	}
