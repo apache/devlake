@@ -99,3 +99,132 @@ func TestDeploymentCommitDiffPreviousCommitGone(t *testing.T) {
 	assert.Equal(t, []string{"new"}, diff("new", "gone"), "once it is there the diff is exact")
 	assert.EqualValues(t, 1, finished("new"))
 }
+
+// Without gitextractor a project has no commits at all. Its deployments keep the diff they always had, the deployed
+// commit alone, until a repo is cloned.
+func TestDeploymentCommitDiffProjectWithoutCommits(t *testing.T) {
+	dataflowTester := e2ehelper.NewDataFlowTester(t, "refdiff", impl.RefDiff{})
+	db := dataflowTester.Dal
+	for _, table := range []dal.Tabler{
+		&crossdomain.ProjectMapping{}, &devops.CicdDeploymentCommit{}, &code.RepoCommit{}, &code.CommitParent{},
+		&code.CommitsDiff{}, &models.FinishedCommitsDiff{},
+	} {
+		dataflowTester.FlushTabler(table)
+	}
+	create := func(rows ...any) {
+		t.Helper()
+		for _, row := range rows {
+			require.Nil(t, db.Create(row))
+		}
+	}
+	deployment := func(id, prev, sha string) *devops.CicdDeploymentCommit {
+		return &devops.CicdDeploymentCommit{
+			DomainEntity: domainlayer.DomainEntity{Id: id}, CicdScopeId: "cicd", CommitSha: sha,
+			Result: devops.RESULT_SUCCESS, PrevSuccessDeploymentCommitId: prev,
+			TaskDatesInfo: devops.TaskDatesInfo{CreatedDate: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
+		}
+	}
+	// only another project has cloned commits
+	create(
+		&crossdomain.ProjectMapping{ProjectName: "project1", Table: "cicd_scopes", RowId: "cicd"},
+		&crossdomain.ProjectMapping{ProjectName: "project1", Table: "repos", RowId: "repo"},
+		&crossdomain.ProjectMapping{ProjectName: "project2", Table: "repos", RowId: "repo2"},
+		deployment("1", "", "first"), deployment("2", "1", "second"),
+		&code.RepoCommit{RepoId: "repo2", CommitSha: "elsewhere"},
+	)
+	run := func() []string {
+		t.Helper()
+		taskData := &tasks.RefdiffTaskData{Options: &models.RefdiffOptions{ProjectName: "project1"}}
+		dataflowTester.Subtask(tasks.CalculateDeploymentCommitsDiffMeta, taskData)
+		shas := []string{}
+		require.Nil(t, db.Pluck("commit_sha", &shas, dal.From(&code.CommitsDiff{}),
+			dal.Where("new_commit_sha = ? AND old_commit_sha = ?", "second", "first")))
+		sort.Strings(shas)
+		return shas
+	}
+
+	assert.Equal(t, []string{"second"}, run())
+	assert.Equal(t, []string{"second"}, run(), "a second run stores it once")
+	finished, err := db.Count(dal.From(&models.FinishedCommitsDiff{}))
+	require.Nil(t, err)
+	assert.Zero(t, finished, "the repo may still be cloned")
+
+	create(
+		&code.RepoCommit{RepoId: "repo", CommitSha: "first"},
+		&code.RepoCommit{RepoId: "repo", CommitSha: "between"},
+		&code.RepoCommit{RepoId: "repo", CommitSha: "second"},
+		&code.CommitParent{CommitSha: "between", ParentCommitSha: "first"},
+		&code.CommitParent{CommitSha: "second", ParentCommitSha: "between"},
+	)
+	assert.Equal(t, []string{"between", "second"}, run(), "then the diff is exact")
+	finished, err = db.Count(dal.From(&models.FinishedCommitsDiff{}), dal.Where("new_commit_sha = ?", "second"))
+	require.Nil(t, err)
+	assert.EqualValues(t, 1, finished)
+}
+
+// A commit that is still missing a week after its deployment, while a later one is there, will never be cloned. Its
+// deployment and the next one are finished without it, so they do not wait in every run.
+func TestDeploymentCommitDiffCommitLost(t *testing.T) {
+	dataflowTester := e2ehelper.NewDataFlowTester(t, "refdiff", impl.RefDiff{})
+	db := dataflowTester.Dal
+	for _, table := range []dal.Tabler{
+		&crossdomain.ProjectMapping{}, &devops.CicdDeploymentCommit{}, &code.RepoCommit{}, &code.CommitParent{},
+		&code.CommitsDiff{}, &models.FinishedCommitsDiff{},
+	} {
+		dataflowTester.FlushTabler(table)
+	}
+	create := func(rows ...any) {
+		t.Helper()
+		for _, row := range rows {
+			require.Nil(t, db.Create(row))
+		}
+	}
+	deployment := func(id, prev, sha string, daysAgo int) *devops.CicdDeploymentCommit {
+		return &devops.CicdDeploymentCommit{
+			DomainEntity: domainlayer.DomainEntity{Id: id}, CicdScopeId: "cicd", CommitSha: sha,
+			Result: devops.RESULT_SUCCESS, PrevSuccessDeploymentCommitId: prev,
+			TaskDatesInfo: devops.TaskDatesInfo{CreatedDate: time.Now().UTC().AddDate(0, 0, -daysAgo)},
+		}
+	}
+	// base <- kept <- new, "gone" was deployed between base and new; "late" was deployed two days ago, "last" yesterday
+	create(
+		&crossdomain.ProjectMapping{ProjectName: "project1", Table: "cicd_scopes", RowId: "cicd"},
+		&crossdomain.ProjectMapping{ProjectName: "project1", Table: "repos", RowId: "repo"},
+		deployment("1", "", "base", 30), deployment("2", "1", "gone", 20), deployment("3", "2", "new", 10),
+		deployment("4", "3", "late", 2), deployment("5", "4", "last", 1),
+		&code.RepoCommit{RepoId: "repo", CommitSha: "base"},
+		&code.RepoCommit{RepoId: "repo", CommitSha: "kept"},
+		&code.RepoCommit{RepoId: "repo", CommitSha: "new"},
+		&code.RepoCommit{RepoId: "repo", CommitSha: "last"},
+		&code.CommitParent{CommitSha: "kept", ParentCommitSha: "base"},
+		&code.CommitParent{CommitSha: "new", ParentCommitSha: "kept"},
+		&code.CommitParent{CommitSha: "last", ParentCommitSha: "new"},
+	)
+	taskData := &tasks.RefdiffTaskData{Options: &models.RefdiffOptions{ProjectName: "project1"}}
+	dataflowTester.Subtask(tasks.CalculateDeploymentCommitsDiffMeta, taskData)
+	diff := func(newSha, oldSha string) []string {
+		t.Helper()
+		shas := []string{}
+		require.Nil(t, db.Pluck("commit_sha", &shas, dal.From(&code.CommitsDiff{}),
+			dal.Where("new_commit_sha = ? AND old_commit_sha = ?", newSha, oldSha)))
+		sort.Strings(shas)
+		return shas
+	}
+	finished := func(newSha, oldSha string) int64 {
+		t.Helper()
+		count, err := db.Count(dal.From(&models.FinishedCommitsDiff{}),
+			dal.Where("new_commit_sha = ? AND old_commit_sha = ?", newSha, oldSha))
+		require.Nil(t, err)
+		return count
+	}
+
+	assert.Equal(t, []string{"gone"}, diff("gone", "base"), "only the deployed commit is known")
+	assert.EqualValues(t, 1, finished("gone", "base"))
+	assert.Equal(t, []string{"kept", "new"}, diff("new", "gone"), "compared with the nearest deployment whose commit is there")
+	assert.EqualValues(t, 1, finished("new", "gone"))
+
+	assert.Empty(t, diff("late", "new"), "a commit missing for less than a week may still come")
+	assert.Zero(t, finished("late", "new"))
+	assert.Equal(t, []string{"last"}, diff("last", "late"))
+	assert.Zero(t, finished("last", "late"))
+}

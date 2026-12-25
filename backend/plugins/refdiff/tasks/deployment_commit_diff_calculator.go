@@ -20,9 +20,13 @@ package tasks
 import (
 	"context"
 	"reflect"
+	"slices"
+	"strings"
+	"time"
 
 	"github.com/apache/devlake/core/dal"
 	"github.com/apache/devlake/core/errors"
+	"github.com/apache/devlake/core/log"
 	"github.com/apache/devlake/core/models/domainlayer/code"
 	"github.com/apache/devlake/core/models/domainlayer/devops"
 	"github.com/apache/devlake/core/plugin"
@@ -39,6 +43,9 @@ var CalculateDeploymentCommitsDiffMeta = plugin.SubTaskMeta{
 	DomainTypes:      []string{plugin.DOMAIN_TYPE_CODE},
 }
 
+// lostAfter is how long a deployed commit may take to be cloned
+const lostAfter = 7 * 24 * time.Hour
+
 func CalculateDeploymentCommitsDiff(taskCtx plugin.SubTaskContext) errors.Error {
 	data := taskCtx.GetData().(*RefdiffTaskData)
 	db := taskCtx.GetDal()
@@ -52,10 +59,17 @@ func CalculateDeploymentCommitsDiff(taskCtx plugin.SubTaskContext) errors.Error 
 	// step 1. select all deployment commits that need to be calculated.
 	// A deployment can be collected before its commits are cloned. Calculating then would
 	// store a wrong diff and mark it finished, so such deployments wait for a later run.
-	pairs := make([]*deploymentCommitPair, 0)
-	err := db.All(
-		&pairs,
+	// A project without any cloned commit has nothing to wait for: its diffs hold only the deployed commit.
+	cloned, err := hasClonedCommits(db, data.Options.ProjectName)
+	if err != nil {
+		return err
+	}
+	unfinished := make([]*deploymentCommitPair, 0)
+	err = db.All(
+		&unfinished,
 		dal.Select("dc.id, dc.commit_sha, p.commit_sha as prev_commit_sha, dc.prev_success_deployment_commit_id as prev_id, "+
+			"dc.cicd_scope_id, dc.repo_url, dc.created_date, dc.started_date, "+
+			"CASE WHEN "+collected("dc.commit_sha")+" THEN 1 ELSE 0 END as collected, "+
 			"CASE WHEN "+collected("p.commit_sha")+" THEN 1 ELSE 0 END as prev_collected"),
 		dal.From("cicd_deployment_commits dc"),
 		dal.Join("LEFT JOIN project_mapping pm ON (pm.table = 'cicd_scopes' AND pm.row_id = dc.cicd_scope_id)"),
@@ -70,7 +84,6 @@ func CalculateDeploymentCommitsDiff(taskCtx plugin.SubTaskContext) errors.Error 
 				FROM _tool_refdiff_finished_commits_diffs fcd
 				WHERE fcd.new_commit_sha = dc.commit_sha AND fcd.old_commit_sha = COALESCE(p.commit_sha, '')
 			)
-			AND `+collected("dc.commit_sha")+`
 			`,
 			data.Options.ProjectName,
 		),
@@ -78,6 +91,13 @@ func CalculateDeploymentCommitsDiff(taskCtx plugin.SubTaskContext) errors.Error 
 	)
 	if err != nil {
 		return err
+	}
+	pairs := unfinished
+	if cloned {
+		pairs, err = resolveMissingCommits(db, logger, data.Options.ProjectName, unfinished)
+		if err != nil {
+			return err
+		}
 	}
 	pairsCount := len(pairs)
 	if pairsCount == 0 {
@@ -95,11 +115,6 @@ func CalculateDeploymentCommitsDiff(taskCtx plugin.SubTaskContext) errors.Error 
 		return err
 	}
 
-	bases, err := loadCollectedBases(db, data.Options.ProjectName, pairs)
-	if err != nil {
-		return err
-	}
-
 	// step 3. iterate all pairs and calculate diff
 	taskCtx.SetProgress(0, pairsCount)
 	for _, pair := range pairs {
@@ -109,13 +124,8 @@ func CalculateDeploymentCommitsDiff(taskCtx plugin.SubTaskContext) errors.Error 
 		default:
 		}
 		baseSha := pair.PrevCommitSha
-		waiting := pair.PrevCommitSha != "" && pair.PrevCollected == 0
-		if waiting {
-			baseSha = bases[pair.Id]
-			if baseSha == "" {
-				taskCtx.IncProgress(1)
-				continue
-			}
+		if pair.Base != "" {
+			baseSha = pair.Base
 		}
 		// an earlier run without the previous commit stored a diff with another base
 		err = db.Delete(&code.CommitsDiff{}, dal.Where("new_commit_sha = ? AND old_commit_sha = ?", pair.CommitSha, pair.PrevCommitSha))
@@ -139,8 +149,8 @@ func CalculateDeploymentCommitsDiff(taskCtx plugin.SubTaskContext) errors.Error 
 		if err != nil {
 			return err
 		}
-		if waiting {
-			// the previous commit may still come, so calculate this pair again in the next run
+		if pair.Waiting || !cloned {
+			// the commits may still come, so calculate this pair again in the next run
 			taskCtx.IncProgress(1)
 			continue
 		}
@@ -176,35 +186,126 @@ func collected(commitSha string) string {
 	)`
 }
 
-type deploymentCommitPair struct {
-	Id            string
-	CommitSha     string
-	PrevCommitSha string
-	PrevId        string
-	PrevCollected int
+// DeploymentCommit is exported because gorm skips an embedded struct that is not.
+type DeploymentCommit struct {
+	Id          string
+	CommitSha   string
+	PrevId      string
+	CicdScopeId string
+	RepoUrl     string
+	CreatedDate time.Time
+	StartedDate *time.Time
+	Collected   int
 }
 
-// loadCollectedBases finds, for every pair whose previous commit is not collected, the nearest earlier successful
-// deployment whose commit is. The previous commit may never come: after a force push nothing leads to it any more.
-func loadCollectedBases(db dal.Dal, projectName string, pairs []*deploymentCommitPair) (map[string]string, errors.Error) {
-	bases := make(map[string]string)
+func (d *DeploymentCommit) date() time.Time {
+	if d.StartedDate != nil {
+		return *d.StartedDate
+	}
+	return d.CreatedDate
+}
+
+type deploymentCommitPair struct {
+	DeploymentCommit
+	PrevCommitSha string
+	PrevCollected int
+	Base          string `gorm:"-"` // compared with this commit when the previous one is not collected
+	Waiting       bool   `gorm:"-"` // the previous commit may still come
+}
+
+func (pair *deploymentCommitPair) missesPrevious() bool {
+	return pair.PrevCommitSha != "" && pair.PrevCollected == 0
+}
+
+// resolveMissingCommits returns the pairs that can be calculated now, with the commit to compare with when the previous
+// one is not collected. Pairs whose commit is not collected are left out until it is cloned or lost.
+func resolveMissingCommits(db dal.Dal, logger log.Logger, projectName string, pairs []*deploymentCommitPair) ([]*deploymentCommitPair, errors.Error) {
 	incomplete := false
 	for _, pair := range pairs {
-		incomplete = incomplete || (pair.PrevCommitSha != "" && pair.PrevCollected == 0)
+		incomplete = incomplete || pair.Collected == 0 || pair.missesPrevious()
 	}
 	if !incomplete {
-		return bases, nil
+		return pairs, nil
 	}
-	type deployment struct {
-		Id        string
-		CommitSha string
-		PrevId    string
-		Collected int
+	history, err := loadDeploymentHistory(db, projectName)
+	if err != nil {
+		return nil, err
 	}
-	var deployments []*deployment
+	ready := make([]*deploymentCommitPair, 0, len(pairs))
+	waiting, lost := &missingCommits{}, &missingCommits{}
+	for _, pair := range pairs {
+		if pair.Collected == 0 {
+			if !history.lost(&pair.DeploymentCommit) {
+				waiting.add(pair.CommitSha)
+				continue
+			}
+			lost.add(pair.CommitSha)
+		} else if pair.missesPrevious() {
+			previous := history.byId[pair.PrevId]
+			pair.Base = history.collectedBase(previous)
+			pair.Waiting = pair.Base == "" || !history.lost(previous)
+			if pair.Waiting {
+				waiting.add(pair.PrevCommitSha)
+			} else {
+				lost.add(pair.PrevCommitSha)
+			}
+			if pair.Base == "" {
+				continue
+			}
+		}
+		ready = append(ready, pair)
+	}
+	if waiting.count > 0 {
+		logger.Warn(nil, "%d deployments of project %s wait for commits that are not cloned, for example %s",
+			waiting.count, projectName, strings.Join(waiting.examples, ", "))
+	}
+	if lost.count > 0 {
+		logger.Warn(nil, "%d deployments of project %s are finished without commits that were never cloned, for example %s",
+			lost.count, projectName, strings.Join(lost.examples, ", "))
+	}
+	return ready, nil
+}
+
+// missingCommits counts deployments, and keeps up to 5 of the commits they miss.
+type missingCommits struct {
+	count    int
+	examples []string
+}
+
+func (m *missingCommits) add(sha string) {
+	m.count++
+	if len(m.examples) < 5 && !slices.Contains(m.examples, sha) {
+		m.examples = append(m.examples, sha)
+	}
+}
+
+// hasClonedCommits tells whether any repo of the project was cloned. Without gitextractor there are none.
+func hasClonedCommits(db dal.Dal, projectName string) (bool, errors.Error) {
+	var commits []*code.RepoCommit
+	err := db.All(
+		&commits,
+		dal.Select("rc.commit_sha"),
+		dal.From("repo_commits rc"),
+		dal.Join("JOIN project_mapping rpm ON (rpm.table = 'repos' AND rpm.row_id = rc.repo_id)"),
+		dal.Where("rpm.project_name = ?", projectName),
+		dal.Limit(1),
+	)
+	return len(commits) > 0, err
+}
+
+// deploymentHistory holds the successful deployments of a project.
+type deploymentHistory struct {
+	byId map[string]*DeploymentCommit
+	// clonedUntil is, per scope and repo, when the newest collected commit was deployed for the first time
+	clonedUntil map[[2]string]time.Time
+}
+
+func loadDeploymentHistory(db dal.Dal, projectName string) (*deploymentHistory, errors.Error) {
+	var deployments []*DeploymentCommit
 	err := db.All(
 		&deployments,
 		dal.Select("dc.id, dc.commit_sha, dc.prev_success_deployment_commit_id as prev_id, "+
+			"dc.cicd_scope_id, dc.repo_url, dc.created_date, dc.started_date, "+
 			"CASE WHEN "+collected("dc.commit_sha")+" THEN 1 ELSE 0 END as collected"),
 		dal.From("cicd_deployment_commits dc"),
 		dal.Join("JOIN project_mapping pm ON (pm.table = 'cicd_scopes' AND pm.row_id = dc.cicd_scope_id)"),
@@ -213,22 +314,48 @@ func loadCollectedBases(db dal.Dal, projectName string, pairs []*deploymentCommi
 	if err != nil {
 		return nil, err
 	}
-	byId := make(map[string]*deployment, len(deployments))
+	return newDeploymentHistory(deployments), nil
+}
+
+func newDeploymentHistory(deployments []*DeploymentCommit) *deploymentHistory {
+	history := &deploymentHistory{
+		byId:        make(map[string]*DeploymentCommit, len(deployments)),
+		clonedUntil: make(map[[2]string]time.Time),
+	}
+	first := make(map[[3]string]time.Time)
 	for _, d := range deployments {
-		byId[d.Id] = d
-	}
-	for _, pair := range pairs {
-		if pair.PrevCommitSha == "" || pair.PrevCollected == 1 {
-			continue
-		}
-		for previous := byId[pair.PrevId]; previous != nil; previous = byId[previous.PrevId] {
-			if previous.Collected == 1 {
-				bases[pair.Id] = previous.CommitSha
-				break
-			}
+		history.byId[d.Id] = d
+		key := [3]string{d.CicdScopeId, d.RepoUrl, d.CommitSha}
+		if date, ok := first[key]; d.Collected == 1 && (!ok || d.date().Before(date)) {
+			first[key] = d.date()
 		}
 	}
-	return bases, nil
+	for key, date := range first {
+		repo := [2]string{key[0], key[1]}
+		if date.After(history.clonedUntil[repo]) {
+			history.clonedUntil[repo] = date
+		}
+	}
+	return history
+}
+
+// lost tells whether the commit of a deployment will never be cloned. Age alone does not prove it: in the first run old
+// deployments are there before their repo. So a commit that was deployed later for the first time must be there already;
+// a rollback does not count, its commit is older.
+func (h *deploymentHistory) lost(d *DeploymentCommit) bool {
+	return d.Collected == 0 && time.Since(d.date()) > lostAfter &&
+		h.clonedUntil[[2]string{d.CicdScopeId, d.RepoUrl}].After(d.date())
+}
+
+// collectedBase finds the nearest successful deployment, from d back, whose commit is collected. The commit of d may never
+// come: after a force push nothing leads to it any more.
+func (h *deploymentHistory) collectedBase(d *DeploymentCommit) string {
+	for ; d != nil; d = h.byId[d.PrevId] {
+		if d.Collected == 1 {
+			return d.CommitSha
+		}
+	}
+	return ""
 }
 
 func loadCommitGraph(ctx context.Context, db dal.Dal, data *RefdiffTaskData) (*utils.CommitNodeGraph, errors.Error) {
