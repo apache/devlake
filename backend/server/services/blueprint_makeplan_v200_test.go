@@ -171,3 +171,44 @@ func TestGeneratePlanJsonV200_InjectsProjectName(t *testing.T) {
 			"original task options (boardId) must be preserved alongside the injected key")
 	}
 }
+
+func TestGeneratePlanJsonV200_RefdiffOfARepoStaysOutOfTheProject(t *testing.T) {
+	const projectName = "TestRefdiffOfARepo-project"
+	const pluginName = "TestRefdiffOfARepo-datasource"
+	const metricName = "TestRefdiffOfARepo-metric"
+
+	connId := uint64(43)
+	scopes := []*coreModels.BlueprintScope{{ScopeId: "1"}, {ScopeId: "2"}}
+	projectRefdiff := &coreModels.PipelineTask{Plugin: "refdiff", Options: map[string]interface{}{"projectName": projectName}}
+
+	ds := new(mockplugin.CompositeDataSourcePluginBlueprintV200)
+	ds.On("MakeDataSourcePipelinePlanV200", connId, scopes).Return(coreModels.PipelinePlan{
+		{{Plugin: "gitextractor", Options: map[string]interface{}{"repoId": "repo:1"}}},
+		{{Plugin: "refdiff", Options: map[string]interface{}{"repoId": "repo:1", "tagsLimit": 10}}},
+		{{Plugin: "gitextractor", Options: map[string]interface{}{"repoId": "repo:2"}}},
+		{{Plugin: "refdiff", Options: map[string]interface{}{"repoId": "repo:2", "tagsLimit": 10}}},
+	}, []plugin.Scope{}, nil)
+	metric := new(mockplugin.CompositeMetricPluginBlueprintV200)
+	metric.On("MakeMetricPluginPipelinePlanV200", projectName, mock.Anything).Return(coreModels.PipelinePlan{{projectRefdiff}}, nil)
+	org := new(mockplugin.CompositeProjectMapper)
+	org.On("MapProject", mock.Anything, mock.Anything).Return(coreModels.PipelinePlan{}, nil)
+	plugin.RegisterPlugin(pluginName, ds)
+	plugin.RegisterPlugin(metricName, metric)
+	plugin.RegisterPlugin("org", org)
+
+	plan, err := GeneratePlanJsonV200(
+		projectName,
+		[]*coreModels.BlueprintConnection{{PluginName: pluginName, ConnectionId: connId, Scopes: scopes}},
+		map[string]json.RawMessage{metricName: nil},
+		false,
+	)
+	assert.Nil(t, err)
+
+	assert.Equal(t, coreModels.PipelinePlan{
+		{{Plugin: "gitextractor", Options: map[string]interface{}{"repoId": "repo:1", "projectName": projectName}}},
+		{{Plugin: "refdiff", Options: map[string]interface{}{"repoId": "repo:1", "tagsLimit": 10}}},
+		{{Plugin: "gitextractor", Options: map[string]interface{}{"repoId": "repo:2", "projectName": projectName}}},
+		{{Plugin: "refdiff", Options: map[string]interface{}{"repoId": "repo:2", "tagsLimit": 10}}},
+		{projectRefdiff},
+	}, plan)
+}

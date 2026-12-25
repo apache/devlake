@@ -99,10 +99,15 @@ func GeneratePlanJsonV200(
 	// (e.g. Jira's ExtraJQL {{.ProjectName}}) without needing it threaded through
 	// their own MakeDataSourcePipelinePlanV200. mapstructure silently ignores
 	// unknown keys for plugins that don't declare the field.
+	// Not for refdiff: with a project name it calculates the deployments of the whole project instead of the tags of its
+	// repository, before the other repositories are collected. The dora plugin adds that calculation after all of them.
 	if projectName != "" {
 		for i, plan := range sourcePlans {
 			for j, stage := range plan {
 				for k, task := range stage {
+					if task.Plugin == "refdiff" {
+						continue
+					}
 					if task.Options == nil {
 						task.Options = make(map[string]interface{})
 					}
