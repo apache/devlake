@@ -18,6 +18,8 @@ limitations under the License.
 package api
 
 import (
+	"errors"
+	"reflect"
 	"testing"
 )
 
@@ -64,5 +66,41 @@ func Test_stripZeroByte(t *testing.T) {
 				t.Errorf("stripZeroByte() = %v, want %v", *tt.args.ifc.(*foo).From, "Earth")
 			}
 		})
+	}
+}
+
+func Test_sortByPrimaryKey(t *testing.T) {
+	type row struct {
+		ConnectionId uint64 `gorm:"primaryKey"`
+		Name         string `gorm:"primaryKey"`
+		Value        int
+	}
+	rows := []*row{{2, "a", 0}, {10, "a", 1}, {1, "b", 2}, {1, "a", 3}, {2, "A", 4}}
+	pk := []reflect.StructField{}
+	for _, name := range []string{"ConnectionId", "Name"} {
+		f, _ := reflect.TypeOf(row{}).FieldByName(name)
+		pk = append(pk, f)
+	}
+	sortByPrimaryKey(reflect.ValueOf(rows), pk)
+	var got []int
+	for _, r := range rows {
+		got = append(got, r.Value)
+	}
+	// numeric keys sort as numbers (2 before 10), ties fall through to the next key
+	want := []int{3, 2, 4, 0, 1}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("sortByPrimaryKey() order = %v, want %v", got, want)
+	}
+}
+
+func Test_isDeadlock(t *testing.T) {
+	for msg, want := range map[string]bool{
+		"ERROR: deadlock detected (SQLSTATE 40P01)":                                              true,
+		"Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction": true,
+		"ERROR: duplicate key value violates unique constraint (SQLSTATE 23505)":                 false,
+	} {
+		if got := isDeadlock(errors.New(msg)); got != want {
+			t.Errorf("isDeadlock(%q) = %v, want %v", msg, got, want)
+		}
 	}
 }

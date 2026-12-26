@@ -68,6 +68,9 @@ type Pipeline struct {
 	Labels        []string     `json:"labels" gorm:"-"`
 	Priority      int          `json:"priority"` // greater is higher
 	SyncPolicy    `gorm:"embedded"`
+	// ProjectName is the name of the project owning the blueprint that created this pipeline.
+	// It is not persisted; the API fills it in when listing or fetching pipelines.
+	ProjectName string `json:"projectName,omitempty" gorm:"-"`
 }
 
 // We use a 2D array because the request body must be an array of a set of tasks

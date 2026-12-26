@@ -44,6 +44,7 @@ var _ interface {
 	plugin.PluginSource
 	plugin.DataSourcePluginBlueprintV200
 	plugin.CloseablePluginTask
+	plugin.PluginTaskScopeKey
 } = (*Gitlab)(nil)
 
 type Gitlab struct{}
@@ -150,6 +151,7 @@ func (p Gitlab) PrepareTaskData(taskCtx plugin.TaskContext, options map[string]i
 	if err != nil {
 		return nil, err
 	}
+	var apiProject *models.GitlabApiProject
 	if op.ProjectId != 0 {
 		var scope *models.GitlabProject
 		// support v100 & advance mode
@@ -167,6 +169,7 @@ func (p Gitlab) PrepareTaskData(taskCtx plugin.TaskContext, options map[string]i
 			if err != nil {
 				return nil, err
 			}
+			apiProject = project
 			logger.Debug(fmt.Sprintf("Current project: %d", project.GitlabId))
 			scope := project.ConvertApiScope()
 			scope.ConnectionId = op.ConnectionId
@@ -177,6 +180,19 @@ func (p Gitlab) PrepareTaskData(taskCtx plugin.TaskContext, options map[string]i
 		}
 		if err != nil {
 			return nil, errors.Default.Wrap(err, fmt.Sprintf("fail to find project: %d", op.ProjectId))
+		}
+		if apiProject == nil {
+			// Read the current feature access levels (issues, MRs, CI/CD,
+			// environments...) so subtasks for features this project has turned
+			// off can be skipped. They are not taken from the stored scope since
+			// owners can change them at any time. A failed lookup is not fatal:
+			// all features then count as enabled, as before.
+			project, lookupErr := api.GetApiProject(op, apiClient)
+			if lookupErr != nil {
+				logger.Warn(lookupErr, "failed to read features of gitlab project %d, assuming all are enabled", op.ProjectId)
+			} else {
+				apiProject = project
+			}
 		}
 	}
 
@@ -213,9 +229,10 @@ func (p Gitlab) PrepareTaskData(taskCtx plugin.TaskContext, options map[string]i
 		op.CollectAllUsers = cfg.GetBool("GITLAB_SERVER_COLLECT_ALL_USERS")
 	}
 	taskData := tasks.GitlabTaskData{
-		Options:       op,
-		ApiClient:     apiClient,
-		RegexEnricher: regexEnricher,
+		Options:         op,
+		ApiClient:       apiClient,
+		RegexEnricher:   regexEnricher,
+		ProjectFeatures: tasks.NewGitlabProjectFeatures(apiProject),
 	}
 
 	return &taskData, nil
@@ -292,4 +309,17 @@ func (p Gitlab) Close(taskCtx plugin.TaskContext) errors.Error {
 	}
 	data.ApiClient.Release()
 	return nil
+}
+
+// TaskScopeKey makes tasks for the same project wait for each other, see
+// plugin.PluginTaskScopeKey.
+func (p Gitlab) TaskScopeKey(options map[string]interface{}) (string, errors.Error) {
+	var op tasks.GitlabOptions
+	if err := helper.Decode(options, &op, nil); err != nil {
+		return "", err
+	}
+	if op.ConnectionId == 0 || op.ProjectId == 0 {
+		return "", nil
+	}
+	return fmt.Sprintf("%d:%d", op.ConnectionId, op.ProjectId), nil
 }

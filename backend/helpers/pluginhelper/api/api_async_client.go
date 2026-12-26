@@ -103,6 +103,11 @@ func CreateAsyncApiClient(
 		return nil, err
 	}
 
+	shared, err := utils.StrToBoolOr(taskCtx.GetConfig("API_RATE_LIMIT_SHARED"), true)
+	if err != nil {
+		return nil, errors.BadInput.Wrap(err, "failed to parse API_RATE_LIMIT_SHARED")
+	}
+
 	logger := taskCtx.GetLogger().Nested("api async client")
 	logger.Info(
 		"creating scheduler for api \"%s\", number of workers: %d, %d reqs / %s (interval: %s)",
@@ -120,6 +125,11 @@ func CreateAsyncApiClient(
 	)
 	if err != nil {
 		return nil, errors.Default.Wrap(err, "failed to create scheduler")
+	}
+	// share the rate limit with other clients of the same connection
+	if key := apiClient.GetRateLimitKey(); key != "" && shared {
+		scheduler.sharedPacer = sharedPacerFor(key, tickInterval)
+		logger.Info("sharing the rate limit of %s with other tasks in this process", key)
 	}
 
 	// finally, wrap around api client with async semantic

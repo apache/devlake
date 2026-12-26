@@ -42,6 +42,7 @@ var ExtractApiPullRequestsMeta = plugin.SubTaskMeta{
 	DependencyTables: []string{RAW_PULL_REQUEST_TABLE},
 	ProductTables: []string{
 		models.GithubRepoAccount{}.TableName(),
+		models.GithubPrAssignee{}.TableName(),
 		models.GithubPrLabel{}.TableName(),
 		models.GithubPullRequest{}.TableName()},
 }
@@ -56,22 +57,22 @@ type GithubApiPullRequest struct {
 	Labels   []struct {
 		Name string `json:"name"`
 	} `json:"labels"`
-	Assignee        *GithubAccountResponse `json:"assignee"`
-	User            *GithubAccountResponse `json:"user"`
-	ClosedAt        *common.Iso8601Time    `json:"closed_at"`
-	MergedAt        *common.Iso8601Time    `json:"merged_at"`
-	GithubCreatedAt common.Iso8601Time     `json:"created_at"`
-	GithubUpdatedAt common.Iso8601Time     `json:"updated_at"`
-	MergeCommitSha  string                 `json:"merge_commit_sha"`
-	Merged          bool                   `json:"merged"`
-	Additions       int                    `json:"additions"`
-	Deletions       int                    `json:"deletions"`
-	ChangedFiles    int                    `json:"changed_files"`
-	Comments        int                    `json:"comments"`
-	ReviewComments  int                    `json:"review_comments"`
-	Commits         int                    `json:"commits"`
-	IsDraft         bool                   `json:"draft"`
-	MergedBy        *GithubAccountResponse `json:"merged_by"`
+	Assignees       []*GithubAccountResponse `json:"assignees"`
+	User            *GithubAccountResponse   `json:"user"`
+	ClosedAt        *common.Iso8601Time      `json:"closed_at"`
+	MergedAt        *common.Iso8601Time      `json:"merged_at"`
+	GithubCreatedAt common.Iso8601Time       `json:"created_at"`
+	GithubUpdatedAt common.Iso8601Time       `json:"updated_at"`
+	MergeCommitSha  string                   `json:"merge_commit_sha"`
+	Merged          bool                     `json:"merged"`
+	Additions       int                      `json:"additions"`
+	Deletions       int                      `json:"deletions"`
+	ChangedFiles    int                      `json:"changed_files"`
+	Comments        int                      `json:"comments"`
+	ReviewComments  int                      `json:"review_comments"`
+	Commits         int                      `json:"commits"`
+	IsDraft         bool                     `json:"draft"`
+	MergedBy        *GithubAccountResponse   `json:"merged_by"`
 	Head            struct {
 		Ref  string         `json:"ref"`
 		Sha  string         `json:"sha"`
@@ -121,9 +122,15 @@ func ExtractApiPullRequests(taskCtx plugin.SubTaskContext) errors.Error {
 		},
 		BeforeExtract: func(body *GithubApiPullRequest, stateManager *api.SubtaskStateManager) errors.Error {
 			if stateManager.IsIncremental() {
-				return errors.Convert(db.Delete(
+				if err := db.Delete(
 					&models.GithubPrLabel{},
 					dal.Where("connection_id = ? AND pull_id = ?", data.Options.ConnectionId, body.GithubId),
+				); err != nil {
+					return errors.Convert(err)
+				}
+				return errors.Convert(db.Delete(
+					&models.GithubPrAssignee{},
+					dal.Where("connection_id = ? AND pull_request_id = ?", data.Options.ConnectionId, body.GithubId),
 				))
 			}
 			return nil
@@ -160,6 +167,24 @@ func ExtractApiPullRequests(taskCtx plugin.SubTaskContext) errors.Error {
 					return nil, err
 				}
 				results = append(results, mergedByUser)
+			}
+			// Emit a repo_account for every assignee as well, so pull_request_assignees.assignee_id
+			// resolves to a domain account.
+			for _, assignee := range body.Assignees {
+				if assignee == nil || assignee.Id == 0 {
+					continue
+				}
+				assigneeUser, err := convertAccount(assignee, data.Options.GithubId, data.Options.ConnectionId)
+				if err != nil {
+					return nil, err
+				}
+				results = append(results, assigneeUser, &models.GithubPrAssignee{
+					ConnectionId:  data.Options.ConnectionId,
+					PullRequestId: githubPr.GithubId,
+					AccountId:     assigneeUser.AccountId,
+					RepoId:        data.Options.GithubId,
+					Username:      assigneeUser.Login,
+				})
 			}
 			for _, label := range body.Labels {
 				results = append(results, &models.GithubPrLabel{
