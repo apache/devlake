@@ -73,12 +73,6 @@ func ConvertUserStories(subtaskCtx plugin.SubTaskContext) errors.Error {
 		Convert: func(userStory *models.TaigaUserStory) ([]interface{}, errors.Error) {
 			var result []interface{}
 
-			// Map Taiga is_closed to DevLake standard status
-			status := "TODO"
-			if userStory.IsClosed {
-				status = "DONE"
-			}
-
 			issue := &ticket.Issue{
 				DomainEntity: domainlayer.DomainEntity{
 					Id: issueIdGen.Generate(userStory.ConnectionId, userStory.UserStoryId),
@@ -87,7 +81,7 @@ func ConvertUserStories(subtaskCtx plugin.SubTaskContext) errors.Error {
 				Title:          userStory.Subject,
 				Type:           "USER_STORY",
 				OriginalType:   "User Story",
-				Status:         status,
+				Status:         taigaStandardStatus(userStory.IsClosed),
 				OriginalStatus: userStory.Status,
 				CreatedDate:    userStory.CreatedDate,
 				UpdatedDate:    userStory.ModifiedDate,

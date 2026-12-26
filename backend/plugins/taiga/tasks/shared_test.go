@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/apache/devlake/core/models/domainlayer/ticket"
 	"github.com/apache/devlake/helpers/pluginhelper/api"
 	"github.com/stretchr/testify/assert"
 )
@@ -47,4 +48,11 @@ func TestGetNextTaigaPage(t *testing.T) {
 	last := &http.Response{Header: http.Header{}}
 	_, err = getNextTaigaPage(nil, last)
 	assert.ErrorIs(t, err, api.ErrFinishCollect)
+}
+
+func TestTaigaStandardStatus(t *testing.T) {
+	// Taiga status names ("New", "Ready for test", "Closed", ...) are set per
+	// project, so the domain status comes from is_closed.
+	assert.Equal(t, ticket.DONE, taigaStandardStatus(true))
+	assert.Equal(t, ticket.TODO, taigaStandardStatus(false))
 }
