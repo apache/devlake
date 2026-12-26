@@ -1,0 +1,366 @@
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements.  See the NOTICE file distributed with
+# this work for additional information regarding copyright ownership.
+# The ASF licenses this file to You under the Apache License, Version 2.0
+# (the "License"); you may not use this file except in compliance with
+# the License.  You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Go subtasks that read every input row of their scope on every run, see full_history_test.go.
+#
+# Such a subtask costs time proportional to the whole history of the scope, not to what changed since the
+# previous run, and it gets slower with every run. New subtasks should be built on
+# api.NewStatefulApiExtractor / api.NewStatefulDataConverter instead of being added here.
+#
+# Format: <category> <plugin>/<subtask name>  # what the input is
+#   small     reviewed: the input stays small however old the scope gets
+#   debt      reviewed: the input grows with the history of the scope; should become incremental
+#   baseline  existed when this check was introduced and has not been reviewed yet. Closed: no new
+#             entries, the test fails when there are more than fullHistoryBaselineEntries. Review an
+#             entry by moving it to small or debt (or making the subtask incremental).
+#
+# Making a subtask incremental? Delete its line, the test fails until you do.
+#
+# The check looks at constructors, not behaviour: a subtask is listed by the constructor it calls. A
+# stateful convertor whose input comes from a full-history extractor still processes everything; the
+# extractor's own line covers that.
+
+baseline ae/extractCommits
+baseline ae/extractProject
+baseline argocd/convertApplications
+baseline argocd/convertSyncOperations
+baseline argocd/extractApplications
+baseline argocd/extractSyncOperations
+baseline asana/ConvertProject
+baseline asana/ConvertStory
+baseline asana/ConvertTask
+baseline asana/ConvertUser
+baseline asana/ExtractProject
+baseline asana/ExtractSection
+baseline asana/ExtractStory
+baseline asana/ExtractSubtask
+baseline asana/ExtractTag
+baseline asana/ExtractTask
+baseline asana/ExtractUser
+baseline azuredevops_go/convertAccounts
+baseline azuredevops_go/convertApiBuilds
+baseline azuredevops_go/convertApiCommits
+baseline azuredevops_go/convertApiPullRequests
+baseline azuredevops_go/convertApiPullRequestsCommits
+baseline azuredevops_go/convertApiTimelineRecords
+baseline azuredevops_go/convertPrLabels
+baseline azuredevops_go/convertRepo
+baseline azuredevops_go/extractAccounts
+baseline azuredevops_go/extractApiBuilds
+baseline azuredevops_go/extractApiCommits
+baseline azuredevops_go/extractApiPullRequestCommits
+baseline azuredevops_go/extractApiPullRequests
+baseline azuredevops_go/extractApiTimelineRecords
+baseline bamboo/ExtractDeploy
+baseline bamboo/ExtractDeployBuild
+baseline bamboo/ExtractJob
+baseline bamboo/ExtractJobBuild
+baseline bamboo/ExtractPlanBuild
+baseline bamboo/convertDeployBuildsToDeploymentCommits
+baseline bamboo/convertDeployBuildsToDeployments
+baseline bamboo/convertJobBuilds
+baseline bamboo/convertPlanBuilds
+baseline bamboo/convertPlanVcs
+baseline bamboo/convertplans
+baseline bitbucket/Convert Commits
+baseline bitbucket/Convert Deployments
+baseline bitbucket/Convert Issue Comments
+baseline bitbucket/Convert Issues
+baseline bitbucket/Convert PR Comments
+baseline bitbucket/Convert PR Commits
+baseline bitbucket/Convert PR Reviewers
+baseline bitbucket/Convert Pipeline Steps
+baseline bitbucket/Convert Pipelines
+baseline bitbucket/Convert Pull Requests
+baseline bitbucket/Convert Repos
+baseline bitbucket/Convert Users
+baseline bitbucket/Extract Commits
+baseline bitbucket/Extract Deployments
+baseline bitbucket/Extract Issue Comments
+baseline bitbucket/Extract Issues
+baseline bitbucket/Extract PR Comments
+baseline bitbucket/Extract PR Commits
+baseline bitbucket/Extract Pipeline Steps
+baseline bitbucket/Extract Pull Requests
+baseline bitbucket_server/convertPullRequestComments
+baseline bitbucket_server/convertPullRequestCommits
+baseline bitbucket_server/convertPullRequests
+baseline bitbucket_server/convertRepo
+baseline bitbucket_server/convertUsers
+baseline bitbucket_server/extractApiPullRequestCommits
+baseline bitbucket_server/extractApiPullRequests
+baseline bitbucket_server/extractApiPullRequestsActivities
+baseline circleci/convertAccounts
+baseline circleci/convertJobs
+baseline circleci/convertProjects
+baseline circleci/convertWorkflows
+baseline circleci/extractAccounts
+baseline circleci/extractPipelines
+baseline circleci/extractProjects
+baseline claude_code/extractActivitySummary
+baseline claude_code/extractChatProjects
+baseline claude_code/extractConnectorUsage
+baseline claude_code/extractSkillUsage
+baseline claude_code/extractUserActivity
+baseline clickup/Convert Folders
+baseline clickup/Convert Sprints
+baseline clickup/Convert Tasks
+baseline clickup/Convert Users
+baseline clickup/Extract Lists
+baseline clickup/Extract Tasks
+baseline clickup/Extract Users
+baseline cursor/extractMembers
+baseline cursor/extractUserSpend
+baseline datadog/convertIncidentTypes
+baseline datadog/convertIncidents
+baseline datadog/extractIncidentTypes
+baseline datadog/extractIncidents
+debt     dora/ConnectIncidentToDeployment  # all incidents of the project
+debt     dora/ConvertIssuesToIncidents  # all incident issues of the project
+debt     dora/calculateChangeLeadTime  # all merged PRs of the project
+debt     dora/enrichPrevSuccessDeploymentCommits  # all deployment commits of the project
+debt     dora/generateDeploymentCommits  # all CI/CD runs of the project
+debt     dora/generateDeployments  # all deployments of the project
+baseline feishu/extractChatItem
+baseline feishu/extractMeetingTopUserItem
+debt     gh-copilot/extractAiCreditUsage  # one raw row per day, kept forever
+debt     gh-copilot/extractEnterpriseMetrics  # one raw row per day, kept forever
+debt     gh-copilot/extractOrgMetrics  # one raw row per day, kept forever
+small    gh-copilot/extractSeats  # one row per seat
+debt     gh-copilot/extractUserMetrics  # one raw row per user and day, kept forever
+small    gh-copilot/extractUserTeams  # team memberships
+baseline gitee/convertAccounts
+baseline gitee/convertApiCommits
+baseline gitee/convertIssueComments
+baseline gitee/convertIssueLabels
+baseline gitee/convertIssues
+baseline gitee/convertPullRequestComments
+baseline gitee/convertPullRequestCommits
+baseline gitee/convertPullRequestIssues
+baseline gitee/convertPullRequestLabels
+baseline gitee/convertPullRequests
+baseline gitee/convertRepo
+baseline gitee/enrichPullRequestIssues
+baseline gitee/extractApiCommitStats
+baseline gitee/extractApiCommits
+baseline gitee/extractApiIssueComments
+baseline gitee/extractApiIssues
+baseline gitee/extractApiPullRequestCommits
+baseline gitee/extractApiPullRequestReviews
+baseline gitee/extractApiPullRequests
+baseline gitee/extractApiRepo
+small    github/Convert Milestones  # a few milestones per repository
+debt     github_graphql/Convert Deployments  # all deployments of the repository
+small    github_graphql/Extract Users  # accounts of the repository
+small    gitlab/Convert Projects  # one row per project
+small    gitlab/Convert Users  # accounts of the connection
+baseline grafana_irm/convertIncidents
+baseline grafana_irm/extractIncidents
+baseline icla/ExtractCommitter
+baseline incidentio/convertIncidentTypes
+baseline incidentio/convertIncidents
+baseline incidentio/extractIncidentTypes
+baseline incidentio/extractIncidents
+debt     issue_trace/ConvertIssueAssigneeHistory  # rewrites the open rows of every issue of the board on every run
+debt     issue_trace/ConvertIssueStatusHistory  # rewrites the open rows of every issue of the board on every run
+baseline jenkins/convertBuildRepos
+baseline jenkins/convertBuildsToCICD
+baseline jenkins/convertJobs
+baseline jenkins/convertStages
+baseline jenkins/extractApiBuilds
+baseline jenkins/extractApiJobs
+baseline jenkins/extractApiStages
+debt     jira/ConvertIssueComments  # all comments of the board
+debt     jira/ExtractDevelopmentPanel  # one raw row per issue
+small    jira/convertAccounts  # accounts of the connection
+small    jira/convertBoard  # one row per board
+debt     jira/convertIssueCommits  # all issue commits of the board
+debt     jira/convertIssueLabels  # all labels of all issues
+debt     jira/convertIssueRelationships  # all issue links of the board
+debt     jira/convertIssueRepoCommits  # all issue commits of the board
+debt     jira/convertSprintIssues  # all sprint/issue pairs of the board
+small    jira/convertSprints  # a few dozen sprints per board and year
+debt     jira/convertWorklogs  # all worklogs of the board
+small    jira/extractAccounts  # accounts of the connection
+debt     jira/extractIssueComments  # all comments of the board
+small    jira/extractIssueFields  # field definitions
+small    jira/extractIssueType  # issue type definitions
+small    jira/extractProjects  # project definitions
+small    jira/extractSprintReport  # one report per sprint
+small    jira/extractSprints  # a few dozen sprints per board and year
+small    jira/extractStatus  # status definitions
+baseline linear/Convert Comments
+baseline linear/Convert Cycles
+baseline linear/Convert Issue History
+baseline linear/Convert Issue Labels
+baseline linear/Convert Issues
+baseline linear/Convert Sprint Issues
+baseline linear/Convert Teams
+baseline linear/Convert Users
+baseline linear/Extract Comments
+baseline linear/Extract Cycles
+baseline linear/Extract Issue History
+baseline linear/Extract Issues
+baseline linear/Extract Users
+baseline linear/Extract Workflow States
+baseline linker/LinkPrToIssue
+baseline monorepo/attributeDeployments
+baseline monorepo/backfillSubProjectPrMetrics
+baseline opsgenie/convertIncidents
+baseline opsgenie/convertServices
+baseline opsgenie/convertTeams
+baseline opsgenie/convertUsers
+baseline opsgenie/extractIncidents
+baseline opsgenie/extractTeams
+baseline opsgenie/extractUsers
+small    org/connectUserAccountsExact  # users and accounts
+baseline pagerduty/convertIncidents
+baseline pagerduty/convertServices
+baseline pagerduty/extractIncidents
+baseline refdiff/calculateIssuesDiff
+baseline rootly/convertIncidents
+baseline rootly/convertServices
+baseline rootly/extractIncidents
+baseline rootly/extractServices
+baseline slack/extractChannel
+baseline slack/extractChannelMessage
+baseline slack/extractThread
+baseline sonarqube/ExtractAccounts
+baseline sonarqube/ExtractAdditionalFileMetrics
+baseline sonarqube/ExtractFilemetrics
+baseline sonarqube/ExtractHotspots
+baseline sonarqube/ExtractIssues
+baseline sonarqube/ExtractProjectAnalyses
+baseline sonarqube/ExtractProjectMetricsHistory
+baseline sonarqube/convertAccounts
+baseline sonarqube/convertFileMetrics
+baseline sonarqube/convertHotspots
+baseline sonarqube/convertIssueCodeBlocks
+baseline sonarqube/convertIssueImpacts
+baseline sonarqube/convertIssues
+baseline sonarqube/convertProjects
+baseline taiga/convertProjects
+baseline taiga/extractEpics
+baseline taiga/extractIssues
+baseline taiga/extractProjects
+baseline taiga/extractTasks
+baseline taiga/extractUserStories
+baseline tapd/convertAccounts
+baseline tapd/convertBug
+baseline tapd/convertBugChangelog
+baseline tapd/convertBugCommit
+baseline tapd/convertBugLabels
+baseline tapd/convertIteration
+baseline tapd/convertStory
+baseline tapd/convertStoryChangelog
+baseline tapd/convertStoryCommit
+baseline tapd/convertStoryLabels
+baseline tapd/convertTask
+baseline tapd/convertTaskChangelog
+baseline tapd/convertTaskCommit
+baseline tapd/convertTaskLabels
+baseline tapd/convertWorklog
+baseline tapd/enrichBugCustomFields
+baseline tapd/enrichBugStatusLastStep
+baseline tapd/enrichStoryCustomFields
+baseline tapd/enrichStoryStatusLastStep
+baseline tapd/enrichTaskCustomFields
+baseline tapd/extractAccounts
+baseline tapd/extractBugChangelog
+baseline tapd/extractBugCommits
+baseline tapd/extractBugCustomFields
+baseline tapd/extractBugStatus
+baseline tapd/extractBugs
+baseline tapd/extractIterations
+baseline tapd/extractLifeTimes
+baseline tapd/extractStories
+baseline tapd/extractStoryBugs
+baseline tapd/extractStoryCategories
+baseline tapd/extractStoryChangelog
+baseline tapd/extractStoryCommits
+baseline tapd/extractStoryCustomFields
+baseline tapd/extractStoryStatus
+baseline tapd/extractTaskChangelog
+baseline tapd/extractTaskCommits
+baseline tapd/extractTaskCustomFields
+baseline tapd/extractTasks
+baseline tapd/extractWorkitemTypes
+baseline tapd/extractWorklogs
+baseline teambition/convertAccounts
+baseline teambition/convertProjects
+baseline teambition/convertSprints
+baseline teambition/convertTaskChangelog
+baseline teambition/convertTaskComments
+baseline teambition/convertTaskTags
+baseline teambition/convertTaskWorktime
+baseline teambition/convertTasks
+baseline teambition/extractAccounts
+baseline teambition/extractProjects
+baseline teambition/extractSprints
+baseline teambition/extractTaskActivities
+baseline teambition/extractTaskScenarios
+baseline teambition/extractTaskTags
+baseline teambition/extractTaskWorkFlowStatus
+baseline teambition/extractTaskWorktime
+baseline teambition/extractTasks
+baseline tempo/convert_worklogs
+baseline tempo/extract_teams
+baseline tempo/extract_worklogs
+baseline testmo/convertAutomationRuns
+baseline testmo/convertProjects
+baseline testmo/convertRuns
+baseline testmo/extractAutomationRuns
+baseline testmo/extractMilestones
+baseline testmo/extractProjects
+baseline testmo/extractRuns
+baseline trello/ExtractCard
+baseline trello/ExtractCheckItem
+baseline trello/ExtractLabel
+baseline trello/ExtractList
+baseline trello/ExtractMember
+baseline youtrack/Convert Accounts
+baseline youtrack/Convert Comments
+baseline youtrack/Convert Issue Changelogs
+baseline youtrack/Convert Issue Labels
+baseline youtrack/Convert Issues
+baseline youtrack/Convert Projects
+baseline youtrack/Extract Workflow States
+baseline zentao/ConvertChangelog
+baseline zentao/convertAccount
+baseline zentao/convertBug
+baseline zentao/convertBugRepoCommits
+baseline zentao/convertExecutionStory
+baseline zentao/convertExecutions
+baseline zentao/convertProjects
+baseline zentao/convertStory
+baseline zentao/convertStoryRepoCommits
+baseline zentao/convertTask
+baseline zentao/convertTaskRepoCommits
+baseline zentao/convertTaskWorklogs
+baseline zentao/extractAccount
+baseline zentao/extractBug
+baseline zentao/extractBugCommits
+baseline zentao/extractBugRepoCommits
+baseline zentao/extractDepartment
+baseline zentao/extractExecutionSummary
+baseline zentao/extractExecutionSummaryDev
+baseline zentao/extractExecutions
+baseline zentao/extractStory
+baseline zentao/extractStoryCommits
+baseline zentao/extractStoryRepoCommits
+baseline zentao/extractTask
+baseline zentao/extractTaskCommits
+baseline zentao/extractTaskRepoCommits
+baseline zentao/extractTaskWorklogs
