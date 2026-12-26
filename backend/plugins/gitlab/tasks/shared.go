@@ -43,6 +43,7 @@ const (
 	StatusSuccess            = "success"
 	StatusFailed             = "failed"
 	StatusCanceled           = "canceled"
+	StatusCanceling          = "canceling"
 	StatusRunning            = "running"
 	StatusWaitingForResource = "waiting_for_resource"
 	StatusPending            = "pending"
