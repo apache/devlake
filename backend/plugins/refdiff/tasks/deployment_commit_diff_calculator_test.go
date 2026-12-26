@@ -53,6 +53,7 @@ func TestDeploymentHistoryLost(t *testing.T) {
 	assert.True(t, all.lost(started), "the start of the deployment counts")
 	assert.False(t, all.lost(recent), "it may still come")
 	assert.False(t, all.lost(older), "it is there")
+	assert.False(t, all.lost(nil), "an unknown deployment proves nothing")
 	assert.False(t, newDeploymentHistory([]*DeploymentCommit{gone}).lost(gone), "the repo may not be cloned yet")
 	assert.False(t, newDeploymentHistory([]*DeploymentCommit{older, gone, rollback}).lost(gone), "a rollback says nothing about later commits")
 	assert.False(t, newDeploymentHistory([]*DeploymentCommit{older, gone, otherRepo}).lost(gone), "nor does another repo")

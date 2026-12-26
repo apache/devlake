@@ -209,7 +209,7 @@ type deploymentCommitPair struct {
 	DeploymentCommit
 	PrevCommitSha string
 	PrevCollected int
-	Base          string `gorm:"-"` // compared with this commit when the previous one is not collected
+	Base          string `gorm:"-"` // compared with this commit when the previous one is not collected; empty when none is
 	Waiting       bool   `gorm:"-"` // the previous commit may still come
 }
 
@@ -243,13 +243,14 @@ func resolveMissingCommits(db dal.Dal, logger log.Logger, projectName string, pa
 		} else if pair.missesPrevious() {
 			previous := history.byId[pair.PrevId]
 			pair.Base = history.collectedBase(previous)
-			pair.Waiting = pair.Base == "" || !history.lost(previous)
+			pair.Waiting = !history.lost(previous)
 			if pair.Waiting {
 				waiting.add(pair.PrevCommitSha)
 			} else {
 				lost.add(pair.PrevCommitSha)
 			}
-			if pair.Base == "" {
+			// no earlier deployment has its commit: once that is final, every cloned commit is new in this deployment
+			if pair.Base == "" && pair.Waiting {
 				continue
 			}
 		}
@@ -343,7 +344,7 @@ func newDeploymentHistory(deployments []*DeploymentCommit) *deploymentHistory {
 // deployments are there before their repo. So a commit that was deployed later for the first time must be there already;
 // a rollback does not count, its commit is older.
 func (h *deploymentHistory) lost(d *DeploymentCommit) bool {
-	return d.Collected == 0 && time.Since(d.date()) > lostAfter &&
+	return d != nil && d.Collected == 0 && time.Since(d.date()) > lostAfter &&
 		h.clonedUntil[[2]string{d.CicdScopeId, d.RepoUrl}].After(d.date())
 }
 

@@ -228,3 +228,70 @@ func TestDeploymentCommitDiffCommitLost(t *testing.T) {
 	assert.Equal(t, []string{"last"}, diff("last", "late"))
 	assert.Zero(t, finished("last", "late"))
 }
+
+// After the history of a repository was replaced, no earlier deployment has its commit. The first deployment after that
+// is the first one with any of the new commits, so it gets them all, and it is finished.
+func TestDeploymentCommitDiffNoBaseLeft(t *testing.T) {
+	dataflowTester := e2ehelper.NewDataFlowTester(t, "refdiff", impl.RefDiff{})
+	db := dataflowTester.Dal
+	for _, table := range []dal.Tabler{
+		&crossdomain.ProjectMapping{}, &devops.CicdDeploymentCommit{}, &code.RepoCommit{}, &code.CommitParent{},
+		&code.CommitsDiff{}, &models.FinishedCommitsDiff{},
+	} {
+		dataflowTester.FlushTabler(table)
+	}
+	create := func(rows ...any) {
+		t.Helper()
+		for _, row := range rows {
+			require.Nil(t, db.Create(row))
+		}
+	}
+	deployment := func(scope, id, prev, sha string, daysAgo int) *devops.CicdDeploymentCommit {
+		return &devops.CicdDeploymentCommit{
+			DomainEntity: domainlayer.DomainEntity{Id: id}, CicdScopeId: scope, CommitSha: sha,
+			Result: devops.RESULT_SUCCESS, PrevSuccessDeploymentCommitId: prev,
+			TaskDatesInfo: devops.TaskDatesInfo{CreatedDate: time.Now().UTC().AddDate(0, 0, -daysAgo)},
+		}
+	}
+	// root <- new <- next is the new history; in the other repo the replaced commit was deployed two days ago
+	create(
+		&crossdomain.ProjectMapping{ProjectName: "project1", Table: "cicd_scopes", RowId: "cicd"},
+		&crossdomain.ProjectMapping{ProjectName: "project1", Table: "cicd_scopes", RowId: "cicd2"},
+		&crossdomain.ProjectMapping{ProjectName: "project1", Table: "repos", RowId: "repo"},
+		deployment("cicd", "1", "", "gone1", 30), deployment("cicd", "2", "1", "gone2", 20),
+		deployment("cicd", "3", "2", "new", 10), deployment("cicd", "4", "3", "next", 5),
+		deployment("cicd2", "5", "", "recent", 2), deployment("cicd2", "6", "5", "other", 1),
+		&code.RepoCommit{RepoId: "repo", CommitSha: "root"},
+		&code.RepoCommit{RepoId: "repo", CommitSha: "new"},
+		&code.RepoCommit{RepoId: "repo", CommitSha: "next"},
+		&code.RepoCommit{RepoId: "repo", CommitSha: "other"},
+		&code.CommitParent{CommitSha: "new", ParentCommitSha: "root"},
+		&code.CommitParent{CommitSha: "next", ParentCommitSha: "new"},
+		&code.CommitParent{CommitSha: "other", ParentCommitSha: "root"},
+	)
+	taskData := &tasks.RefdiffTaskData{Options: &models.RefdiffOptions{ProjectName: "project1"}}
+	dataflowTester.Subtask(tasks.CalculateDeploymentCommitsDiffMeta, taskData)
+	diff := func(newSha, oldSha string) []string {
+		t.Helper()
+		shas := []string{}
+		require.Nil(t, db.Pluck("commit_sha", &shas, dal.From(&code.CommitsDiff{}),
+			dal.Where("new_commit_sha = ? AND old_commit_sha = ?", newSha, oldSha)))
+		sort.Strings(shas)
+		return shas
+	}
+	finished := func(newSha, oldSha string) int64 {
+		t.Helper()
+		count, err := db.Count(dal.From(&models.FinishedCommitsDiff{}),
+			dal.Where("new_commit_sha = ? AND old_commit_sha = ?", newSha, oldSha))
+		require.Nil(t, err)
+		return count
+	}
+
+	assert.Equal(t, []string{"new", "root"}, diff("new", "gone2"), "no deployment had these commits before")
+	assert.EqualValues(t, 1, finished("new", "gone2"))
+	assert.Equal(t, []string{"next"}, diff("next", "new"), "the next one is exact")
+	assert.EqualValues(t, 1, finished("next", "new"))
+
+	assert.Empty(t, diff("other", "recent"), "the previous commit may still come")
+	assert.Zero(t, finished("other", "recent"))
+}
