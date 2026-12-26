@@ -26,9 +26,7 @@ import { IPipeline, IPipelineStatus } from '@/types';
 import { PipelineInfo } from './info';
 
 const state = vi.hoisted(() => ({ data: undefined as IPipeline | undefined, rerun: vi.fn() }));
-vi.mock('@/hooks', () => ({ useAutoRefresh: () => ({ data: state.data }) }));
 vi.mock('@/api', () => ({ default: { pipeline: { rerun: state.rerun } } }));
-vi.mock('@/components', () => ({ Loading: () => <span>Loading</span> }));
 vi.mock('@/utils', async () => ({
   ...(await import('@/utils/operator')),
   ...(await import('@/utils/time')),
@@ -54,7 +52,7 @@ function renderPipeline(status: IPipelineStatus, totalTasks: number) {
   };
   return render(
     <ThemeProvider theme={getTheme('light')}>
-      <PipelineInfo id={42} />
+      <PipelineInfo pipeline={state.data!} />
     </ThemeProvider>,
   );
 }
