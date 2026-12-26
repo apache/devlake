@@ -1,0 +1,4 @@
+connection_id,gitee_id,issue_id,body,author_username,author_user_id,gitee_created_at,gitee_updated_at,_raw_data_params,_raw_data_table,_raw_data_id,_raw_data_remark
+1,2001,1001,first comment,alice,5001,2023-03-03T08:00:00.000+00:00,2023-03-03T08:00:00.000+00:00,"{""ConnectionId"":1,""Repo"":""demo"",""Owner"":""devlake-test""}",_raw_gitee_issue_comments,1,
+1,2002,1002,second comment,bob,5002,2023-03-04T08:00:00.000+00:00,2023-03-04T08:00:00.000+00:00,"{""ConnectionId"":1,""Repo"":""demo"",""Owner"":""devlake-test""}",_raw_gitee_issue_comments,2,
+2,2901,1001,comment of connection 2,carol,5003,2023-03-05T08:00:00.000+00:00,2023-03-05T08:00:00.000+00:00,"{""ConnectionId"":2,""Repo"":""demo"",""Owner"":""devlake-test""}",_raw_gitee_issue_comments,3,
