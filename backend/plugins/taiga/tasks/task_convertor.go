@@ -79,7 +79,7 @@ func ConvertTasks(subtaskCtx plugin.SubTaskContext) errors.Error {
 				Title:          task.Subject,
 				Type:           "TASK",
 				OriginalType:   "Task",
-				Status:         task.Status,
+				Status:         taigaStandardStatus(task.IsClosed),
 				OriginalStatus: task.Status,
 				CreatedDate:    task.CreatedDate,
 				UpdatedDate:    task.ModifiedDate,
