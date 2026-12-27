@@ -230,6 +230,7 @@
     },
     {
       "datasource": {"type": "grafana-postgresql-datasource", "uid": "devlake-postgres-api"},
+      "description": "Share of the issues created last month that got a first comment within the SLA. Issues answered later, or still unanswered after the SLA has passed, count as missed. Unanswered issues that are still within the SLA are left out.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -285,7 +286,7 @@
           "metricColumn": "none",
           "queryType": "randomWalk",
           "rawQuery": true,
-          "rawSql": "WITH issue_comment_list AS (SELECT i.id AS issue_id, i.url, i.title, i.created_date AS issue_created_date, ic.id AS comment_id, ic.created_date AS comment_date, ic.body, CASE WHEN NOT ic.id IS NULL THEN RANK() OVER (PARTITION BY i.id ORDER BY ic.created_date ASC NULLS FIRST) ELSE NULL END AS comment_rank FROM issues AS i JOIN board_issues AS bi ON i.id = bi.issue_id JOIN boards AS b ON bi.board_id = b.id LEFT JOIN issue_comments AS ic ON i.id = ic.issue_id WHERE CAST(i.created_date AS DATE) BETWEEN CURRENT_DATE - INTERVAL '1 day' - INTERVAL '1 MONTH' AND CURRENT_DATE - INTERVAL '1 day' AND ('${repo_id:csv}' = '' OR b.id::text = ANY(ARRAY[${repo_id:singlequote}]::text[]))) SELECT CAST(100 * SUM(CASE WHEN CAST(((EXTRACT(EPOCH FROM (comment_date - issue_created_date))/60)) AS NUMERIC) / NULLIF(60, 0) < $iir_sla THEN 1 ELSE NULL END) AS NUMERIC) / NULLIF(COUNT(*), 0) FROM issue_comment_list WHERE comment_rank = 1",
+          "rawSql": "/* An issue without a comment counts as missed once the SLA has passed. Until then it is left out. */ WITH issue_first_comment AS (SELECT i.id AS issue_id, i.created_date AS issue_created_date, MIN(ic.created_date) AS first_comment_date FROM issues AS i JOIN board_issues AS bi ON i.id = bi.issue_id JOIN boards AS b ON bi.board_id = b.id LEFT JOIN issue_comments AS ic ON i.id = ic.issue_id WHERE CAST(i.created_date AS DATE) BETWEEN DATE_TRUNC('month', CURRENT_DATE) - INTERVAL '1 MONTH' AND DATE_TRUNC('month', CURRENT_DATE) - INTERVAL '1 day' AND ('${repo_id:csv}' = '' OR b.id::text = ANY(ARRAY[${repo_id:singlequote}]::text[])) GROUP BY i.id, i.created_date) SELECT CAST(100 * SUM(CASE WHEN CAST(((EXTRACT(EPOCH FROM (first_comment_date - issue_created_date))/60)) AS NUMERIC) / NULLIF(60, 0) < $iir_sla THEN 1 ELSE 0 END) AS NUMERIC) / NULLIF(COUNT(*), 0) FROM issue_first_comment WHERE NOT first_comment_date IS NULL OR CAST(((EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - issue_created_date))/60)) AS NUMERIC) / NULLIF(60, 0) >= $iir_sla",
           "refId": "A",
           "select": [
             [
