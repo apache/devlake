@@ -38,6 +38,17 @@ var ConvertWorkflowsMeta = plugin.SubTaskMeta{
 	DomainTypes:      []string{plugin.DOMAIN_TYPE_CICD},
 }
 
+// workflowStatusRule maps the workflow statuses of
+// https://circleci.com/docs/api/v2/index.html#operation/getWorkflowById
+// A running, on_hold or failing workflow has not finished yet: a failing workflow
+// has a failed job while other jobs still run or wait for approval. CollectWorkflows
+// recollects such a workflow until it finishes (see UnfinishedWorkflowsInputClauses).
+var workflowStatusRule = &devops.StatusRule{
+	InProgress: []string{"running", "on_hold", "failing"},
+	Done:       []string{"canceled", "failed", "success", "not_run", "error"},
+	Default:    devops.STATUS_OTHER,
+}
+
 func ConvertWorkflows(taskCtx plugin.SubTaskContext) errors.Error {
 	rawDataSubTaskArgs, data := CreateRawDataSubTaskArgs(taskCtx, RAW_WORKFLOW_TABLE)
 	logger := taskCtx.GetLogger()
@@ -77,12 +88,8 @@ func ConvertWorkflows(taskCtx plugin.SubTaskContext) errors.Error {
 					StartedDate:  &createdAt,
 					FinishedDate: userTool.StoppedAt.ToNullableTime(),
 				},
-				CicdScopeId: getProjectIdGen().Generate(data.Options.ConnectionId, userTool.ProjectSlug),
-				// reference: https://circleci.com/docs/api/v2/index.html#operation/getWorkflowById
-				Status: devops.GetStatus(&devops.StatusRule{
-					Done:    []string{"canceled", "failed", "failing", "success", "not_run", "error"}, // on_hold
-					Default: devops.STATUS_OTHER,
-				}, userTool.Status),
+				CicdScopeId:    getProjectIdGen().Generate(data.Options.ConnectionId, userTool.ProjectSlug),
+				Status:         devops.GetStatus(workflowStatusRule, userTool.Status),
 				OriginalStatus: userTool.Status,
 				Result: devops.GetResult(&devops.ResultRule{
 					Success: []string{"success"},

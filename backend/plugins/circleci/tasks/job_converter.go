@@ -69,6 +69,16 @@ func ConvertJobs(taskCtx plugin.SubTaskContext) errors.Error {
 	return converter.Execute()
 }
 
+// jobStatusRule maps the job statuses of
+// https://circleci.com/docs/api/v2/index.html#operation/listWorkflowJobs
+// A running, queued, not_running or on_hold job has not finished yet; CollectJobs
+// recollects the jobs of its workflow until it does (see UnfinishedJobsInputClauses).
+var jobStatusRule = &devops.StatusRule{
+	InProgress: []string{"running", "queued", "not_running", "on_hold"},
+	Done:       []string{"canceled", "failed", "failing", "success", "not_run", "error", "infrastructure_fail", "timedout", "terminated-unknown"}, // blocked
+	Default:    devops.STATUS_OTHER,
+}
+
 // convertJob maps a tool-layer job to a domain cicd_task. The cicd_scope_id is
 // generated from the project slug, the same key ConvertProjects and the
 // blueprint use for the cicd_scopes row and project_mapping.
@@ -90,12 +100,8 @@ func convertJob(job *models.CircleciJob, data *CircleciTaskData) *devops.CICDTas
 			StartedDate:  job.StartedAt.ToNullableTime(),
 			FinishedDate: job.StoppedAt.ToNullableTime(),
 		},
-		DurationSec: float64(job.Duration),
-		// reference: https://circleci.com/docs/api/v2/index.html#operation/getJobDetails
-		Status: devops.GetStatus(&devops.StatusRule{
-			Done:    []string{"canceled", "failed", "failing", "success", "not_run", "error", "infrastructure_fail", "timedout", "terminated-unknown"}, // on_hold,blocked
-			Default: devops.STATUS_OTHER,
-		}, job.Status),
+		DurationSec:    float64(job.Duration),
+		Status:         devops.GetStatus(jobStatusRule, job.Status),
 		OriginalStatus: job.Status,
 		Result: devops.GetResult(&devops.ResultRule{
 			Success: []string{"success"},
