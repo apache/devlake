@@ -18,6 +18,8 @@ limitations under the License.
 package tasks
 
 import (
+	"time"
+
 	"github.com/apache/devlake/core/dal"
 	"github.com/apache/devlake/core/errors"
 	"github.com/apache/devlake/core/models/domainlayer/code"
@@ -62,6 +64,12 @@ func ConvertApiMergeRequestsCommits(subtaskCtx plugin.SubTaskContext) errors.Err
 				since := stateManager.GetSince()
 				if since != nil {
 					clauses = append(clauses, dal.Where("c.updated_at >= ? ", since))
+					// the extractor rewrote the complete commit list of these MRs, so replace
+					// their converted commits as well: commits removed by a force-push must go
+					err := deletePrCommitsOfReextractedMrs(db, domainIdGenerator, data, *since)
+					if err != nil {
+						return nil, err
+					}
 				}
 			}
 			return db.Cursor(clauses...)
@@ -84,4 +92,28 @@ func ConvertApiMergeRequestsCommits(subtaskCtx plugin.SubTaskContext) errors.Err
 	}
 
 	return converter.Execute()
+}
+
+func deletePrCommitsOfReextractedMrs(db dal.Dal, idGen *didgen.DomainIdGenerator, data *GitlabTaskData, since time.Time) errors.Error {
+	var mrIds []int
+	err := db.Pluck("DISTINCT c.merge_request_id", &mrIds,
+		dal.From("_tool_gitlab_mr_commits c"),
+		dal.Join(`LEFT JOIN _tool_gitlab_merge_requests mr ON mr.gitlab_id = c.merge_request_id AND c.connection_id = mr.connection_id`),
+		dal.Where(`mr.project_id = ? AND mr.connection_id = ? AND c.updated_at >= ?`, data.Options.ProjectId, data.Options.ConnectionId, since),
+	)
+	if err != nil {
+		return err
+	}
+	prIds := make([]string, 0, len(mrIds))
+	for _, mrId := range mrIds {
+		prIds = append(prIds, idGen.Generate(data.Options.ConnectionId, mrId))
+	}
+	for start := 0; start < len(prIds); start += deleteBatchSize {
+		end := min(start+deleteBatchSize, len(prIds))
+		err = db.Delete(&code.PullRequestCommit{}, dal.Where("pull_request_id IN ?", prIds[start:end]))
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }

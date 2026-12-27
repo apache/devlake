@@ -50,7 +50,8 @@ func ExtractRuns(taskCtx plugin.SubTaskContext) errors.Error {
 				ConnectionId: data.Options.ConnectionId,
 				Name:         data.Options.Name,
 			},
-			Table: RAW_RUN_TABLE,
+			Table:         RAW_RUN_TABLE,
+			SubtaskConfig: data.RegexEnricher.PlainMap(),
 		},
 		Extract: func(body *models.GithubRun, row *api.RawData) ([]any, errors.Error) {
 			body.RepoId = repoId

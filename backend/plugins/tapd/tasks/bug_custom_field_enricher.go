@@ -18,7 +18,6 @@ limitations under the License.
 package tasks
 
 import (
-	"fmt"
 	"github.com/apache/devlake/core/dal"
 	"github.com/apache/devlake/core/errors"
 	"github.com/apache/devlake/core/plugin"
@@ -41,6 +40,11 @@ var EnrichBugCustomFieldMeta = plugin.SubTaskMeta{
 func EnrichBugCustomFields(taskCtx plugin.SubTaskContext) errors.Error {
 	rawDataSubTaskArgs, data := CreateRawDataSubTaskArgs(taskCtx, RAW_STORY_TABLE)
 	db := taskCtx.GetDal()
+	logger := taskCtx.GetLogger()
+	columns, err := tapdCustomFieldColumns(db, &models.TapdBug{})
+	if err != nil {
+		return err
+	}
 	clauses := []dal.Clause{
 		dal.From(&models.TapdBugCustomFields{}),
 		dal.Where("connection_id = ? and workspace_id = ?", data.Options.ConnectionId, data.Options.WorkspaceId),
@@ -62,17 +66,25 @@ func EnrichBugCustomFields(taskCtx plugin.SubTaskContext) errors.Error {
 			customField := inputRow.(*models.TapdBugCustomFields)
 
 			bugCustomFieldValues := make([]*models.TapdBugCustomFieldValue, 0)
+			selectClause, err := tapdCustomFieldSelect(customField.CustomField, "bug_id", columns)
+			if err != nil {
+				logger.Warn(err, "skipping invalid TAPD bug custom field column %q", customField.CustomField)
+				return nil, nil
+			}
 
 			clausesForCustomFieldValue := []dal.Clause{
-				dal.Select(fmt.Sprintf(`connection_id, workspace_id, id as bug_id, %s as custom_value, '%s' as custom_field, '%s' as name`,
-					customField.CustomField, customField.CustomField, customField.Name)),
+				selectClause,
 				dal.From(&models.TapdBug{}),
 				dal.Where("connection_id = ? and workspace_id = ?", data.Options.ConnectionId, data.Options.WorkspaceId),
 			}
 
-			err = db.All(&bugCustomFieldValues, clausesForCustomFieldValue...)
+			if err := db.All(&bugCustomFieldValues, clausesForCustomFieldValue...); err != nil {
+				return nil, err
+			}
 			results := make([]interface{}, 0, len(bugCustomFieldValues))
 			for _, bugCustomFieldValue := range bugCustomFieldValues {
+				bugCustomFieldValue.CustomField = customField.CustomField
+				bugCustomFieldValue.Name = customField.Name
 				results = append(results, bugCustomFieldValue)
 			}
 			return results, nil

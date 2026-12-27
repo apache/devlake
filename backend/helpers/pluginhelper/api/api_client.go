@@ -68,6 +68,7 @@ type ApiClient struct {
 	afterResponse plugin.ApiClientAfterResponse
 	ctx           gocontext.Context
 	logger        log.Logger
+	rateLimitKey  string
 }
 
 // NewApiClientFromConnection creates ApiClient based on given connection.
@@ -91,6 +92,9 @@ func NewApiClientFromConnection(
 			return nil, err
 		}
 	}
+
+	// let async clients of the same connection share its rate limit
+	apiClient.SetRateLimitKey(ConnectionRateLimitKey(connection))
 
 	// if connection requires authorization
 	if authenticator, ok := connection.(plugin.ApiAuthenticator); ok {
@@ -211,6 +215,17 @@ func (apiClient *ApiClient) SetTimeout(timeout time.Duration) {
 // GetTimeout FIXME ...
 func (apiClient *ApiClient) GetTimeout() time.Duration {
 	return apiClient.client.Timeout
+}
+
+// SetRateLimitKey sets the key under which async clients built on this client
+// share one rate limit, see ConnectionRateLimitKey. An empty key disables sharing.
+func (apiClient *ApiClient) SetRateLimitKey(key string) {
+	apiClient.rateLimitKey = key
+}
+
+// GetRateLimitKey returns the key set by SetRateLimitKey
+func (apiClient *ApiClient) GetRateLimitKey() string {
+	return apiClient.rateLimitKey
 }
 
 // SetData FIXME ...

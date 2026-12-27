@@ -17,13 +17,14 @@
  */
 
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { CodeOutlined, FileZipOutlined, RightOutlined } from '@ant-design/icons';
 import { Table, Space, Modal } from 'antd';
 import { pick } from 'lodash';
 import { saveAs } from 'file-saver';
 
 import API from '@/api';
-import { DEVLAKE_ENDPOINT } from '@/config';
+import { DEVLAKE_ENDPOINT, PATHS } from '@/config';
 import { IconButton, Inspector } from '@/components';
 import { IPipeline } from '@/types';
 import { formatTime } from '@/utils';
@@ -80,6 +81,15 @@ export const PipelineTable = ({ loading, dataSource, pagination }: Props) => {
             dataIndex: 'name',
             key: 'name',
             align: 'center',
+            render: (val, { blueprintId }) =>
+              blueprintId ? <Link to={PATHS.BLUEPRINT(blueprintId)}>{val}</Link> : val,
+          },
+          {
+            title: 'Project',
+            dataIndex: 'projectName',
+            key: 'projectName',
+            align: 'center',
+            render: (val) => (val ? <Link to={PATHS.PROJECT(val)}>{val}</Link> : '-'),
           },
           {
             title: 'Status',

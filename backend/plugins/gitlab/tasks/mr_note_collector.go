@@ -39,6 +39,9 @@ var CollectApiMrNotesMeta = plugin.SubTaskMeta{
 }
 
 func CollectApiMergeRequestsNotes(taskCtx plugin.SubTaskContext) errors.Error {
+	if skipIfFeatureDisabled(taskCtx, FeatureMergeRequests) {
+		return nil
+	}
 	rawDataSubTaskArgs, data := CreateRawDataSubTaskArgs(taskCtx, RAW_MERGE_REQUEST_NOTES_TABLE)
 	collectorWithState, err := helper.NewStatefulApiCollector(*rawDataSubTaskArgs)
 	if err != nil {

@@ -25,6 +25,7 @@ import (
 	"github.com/apache/devlake/plugins/github/impl"
 	"github.com/apache/devlake/plugins/github/models"
 	"github.com/apache/devlake/plugins/github/tasks"
+	"github.com/stretchr/testify/require"
 )
 
 func TestPrEnrichIssueDataFlow(t *testing.T) {
@@ -72,6 +73,16 @@ func TestPrEnrichIssueDataFlow(t *testing.T) {
 			"_raw_data_remark",
 		},
 	)
+
+	// A pull request with the same id under another connection must not link
+	// its issues to the pull request of connection 1.
+	require.NoError(t, dataflowTester.Dal.CreateOrUpdate(&models.GithubPrIssue{
+		ConnectionId:      2,
+		PullRequestId:     246250598,
+		IssueId:           999000001,
+		PullRequestNumber: 23,
+		IssueNumber:       99,
+	}))
 
 	// verify extraction
 	dataflowTester.FlushTabler(&crossdomain.PullRequestIssue{})

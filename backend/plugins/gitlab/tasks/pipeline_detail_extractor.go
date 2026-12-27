@@ -41,6 +41,7 @@ var ExtractApiPipelineDetailsMeta = plugin.SubTaskMeta{
 
 func ExtractApiPipelineDetails(subtaskCtx plugin.SubTaskContext) errors.Error {
 	subtaskCommonArgs, data := CreateSubtaskCommonArgs(subtaskCtx, RAW_PIPELINE_DETAILS_TABLE)
+	subtaskCommonArgs.SubtaskConfig = data.RegexEnricher.PlainMap()
 
 	extractor, err := api.NewStatefulApiExtractor(&api.StatefulApiExtractorArgs[ApiPipeline]{
 		SubtaskCommonArgs: subtaskCommonArgs,

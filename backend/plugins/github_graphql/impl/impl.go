@@ -119,6 +119,7 @@ func (p GithubGraphql) SubTaskMetas() []plugin.SubTaskMeta {
 		githubTasks.ConvertPullRequestsMeta,
 		githubTasks.ConvertPullRequestReviewsMeta,
 		githubTasks.ConvertPullRequestLabelsMeta,
+		githubTasks.ConvertPullRequestAssigneesMeta,
 		githubTasks.ConvertPullRequestIssuesMeta,
 		githubTasks.ConvertIssueAssigneeMeta,
 		githubTasks.ConvertIssueCommentsMeta,

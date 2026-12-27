@@ -51,6 +51,10 @@ var CollectApiJobsMeta = plugin.SubTaskMeta{
 }
 
 func CollectApiJobs(taskCtx plugin.SubTaskContext) errors.Error {
+	if skipIfFeatureDisabled(taskCtx, FeatureBuilds) {
+		return nil
+	}
+	guard := newFeatureGuard(taskCtx, FeatureBuilds)
 	rawDataSubTaskArgs, data := CreateRawDataSubTaskArgs(taskCtx, RAW_JOB_TABLE)
 	collector, err := helper.NewStatefulApiCollectorForFinalizableEntity(helper.FinalizableApiCollectorArgs{
 		RawDataSubTaskArgs: *rawDataSubTaskArgs,
@@ -76,7 +80,7 @@ func CollectApiJobs(taskCtx plugin.SubTaskContext) errors.Error {
 					}
 					return items, nil
 				},
-				AfterResponse: ignoreHTTPStatus403, // ignore 403 for CI/CD disable
+				AfterResponse: guard.AfterResponse,
 			},
 			GetCreated: func(item json.RawMessage) (time.Time, errors.Error) {
 				pr := &SimpleGitlabApiJob{}
@@ -93,5 +97,5 @@ func CollectApiJobs(taskCtx plugin.SubTaskContext) errors.Error {
 		return err
 	}
 
-	return collector.Execute()
+	return guard.Finish(collector.Execute(), rawDataSubTaskArgs)
 }

@@ -143,6 +143,9 @@ func updateTaskProgress(done chan struct{}, taskId uint64, progress chan plugin.
 			runner.UpdateProgressDetail(basicRes, taskId, progressDetail, &p)
 			runningTasks.mu.Unlock()
 		} else {
+			runningTasks.mu.Lock()
+			runner.FlushProgressDetail(basicRes, taskId, progressDetail)
+			runningTasks.mu.Unlock()
 			done <- struct{}{}
 			break
 		}

@@ -67,7 +67,8 @@ func ConvertIssueComments(taskCtx plugin.SubTaskContext) errors.Error {
 			clauses := []dal.Clause{
 				dal.From(&models.GithubIssueComment{}),
 				dal.Join("left join _tool_github_issues " +
-					"on _tool_github_issues.github_id = _tool_github_issue_comments.issue_id"),
+					"on _tool_github_issues.github_id = _tool_github_issue_comments.issue_id " +
+					"and _tool_github_issues.connection_id = _tool_github_issue_comments.connection_id"),
 				dal.Where("repo_id = ? and _tool_github_issues.connection_id = ?", repoId, data.Options.ConnectionId),
 			}
 			if stateManager.IsIncremental() {

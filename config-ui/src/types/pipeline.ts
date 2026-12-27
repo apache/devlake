@@ -30,6 +30,9 @@ export enum IPipelineStatus {
 
 export interface IPipeline {
   id: ID;
+  name?: string;
+  blueprintId?: ID;
+  projectName?: string;
   status: IPipelineStatus;
   beganAt: string | null;
   finishedAt: string | null;

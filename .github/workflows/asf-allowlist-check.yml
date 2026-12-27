@@ -56,6 +56,6 @@ jobs:
           persist-credentials: false
       # `apache/*` is implicitly trusted, but pinning keeps the run reproducible
       # and lets Dependabot track the monorepo's per-action tag prefix.
-      - uses: apache/infrastructure-actions/allowlist-check@47b297bbe90f580139129bee531bd84bd95b7f5d # allowlist-check/v1.0.4
+      - uses: apache/infrastructure-actions/allowlist-check@5e01f169e3cdf2312d210f227aca8b2627bf6dd1 # allowlist-check/v1.0.6
         with:
           scan-glob: ".github/workflows/*.yml"

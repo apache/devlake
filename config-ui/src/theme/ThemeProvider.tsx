@@ -75,6 +75,14 @@ export const ThemeProvider = ({ children }: Props) => {
     }
   }, [resolved, theme]);
 
+  // Static antd APIs (message.success, Modal.confirm, notification, ...) render
+  // outside the React tree and would otherwise always use the light theme.
+  useEffect(() => {
+    ConfigProvider.config({
+      holderRender: (children) => <ConfigProvider theme={theme.antd}>{children}</ConfigProvider>,
+    });
+  }, [theme]);
+
   return (
     <ConfigProvider theme={theme.antd}>
       <StyledThemeProvider theme={theme}>{children}</StyledThemeProvider>

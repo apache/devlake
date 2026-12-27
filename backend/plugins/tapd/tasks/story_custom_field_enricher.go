@@ -18,7 +18,6 @@ limitations under the License.
 package tasks
 
 import (
-	"fmt"
 	"github.com/apache/devlake/core/dal"
 	"github.com/apache/devlake/core/errors"
 	"github.com/apache/devlake/core/plugin"
@@ -41,6 +40,11 @@ var EnrichStoryCustomFieldMeta = plugin.SubTaskMeta{
 func EnrichStoryCustomFields(taskCtx plugin.SubTaskContext) errors.Error {
 	rawDataSubTaskArgs, data := CreateRawDataSubTaskArgs(taskCtx, RAW_STORY_TABLE)
 	db := taskCtx.GetDal()
+	logger := taskCtx.GetLogger()
+	columns, err := tapdCustomFieldColumns(db, &models.TapdStory{})
+	if err != nil {
+		return err
+	}
 
 	clauses := []dal.Clause{
 		dal.From(&models.TapdStoryCustomFields{}),
@@ -63,18 +67,26 @@ func EnrichStoryCustomFields(taskCtx plugin.SubTaskContext) errors.Error {
 			customField := inputRow.(*models.TapdStoryCustomFields)
 
 			storyCustomFieldValues := make([]*models.TapdStoryCustomFieldValue, 0)
+			selectClause, err := tapdCustomFieldSelect(customField.CustomField, "story_id", columns)
+			if err != nil {
+				logger.Warn(err, "skipping invalid TAPD story custom field column %q", customField.CustomField)
+				return nil, nil
+			}
 
 			clausesForCustomFieldValue := []dal.Clause{
-				dal.Select(fmt.Sprintf(`connection_id, workspace_id, id as story_id, %s as custom_value, '%s' as custom_field, '%s' as name`,
-					customField.CustomField, customField.CustomField, customField.Name)),
+				selectClause,
 				dal.From(&models.TapdStory{}),
 				dal.Where("connection_id = ? and workspace_id = ?",
 					data.Options.ConnectionId, data.Options.WorkspaceId),
 			}
 
-			err = db.All(&storyCustomFieldValues, clausesForCustomFieldValue...)
+			if err := db.All(&storyCustomFieldValues, clausesForCustomFieldValue...); err != nil {
+				return nil, err
+			}
 			results := make([]interface{}, 0, len(storyCustomFieldValues))
 			for _, storyCustomFieldValue := range storyCustomFieldValues {
+				storyCustomFieldValue.CustomField = customField.CustomField
+				storyCustomFieldValue.Name = customField.Name
 				results = append(results, storyCustomFieldValue)
 			}
 			return results, nil

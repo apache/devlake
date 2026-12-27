@@ -55,6 +55,7 @@ func NewJiraApiClient(taskCtx plugin.TaskContext, connection *models.JiraConnect
 			baseTransport = http.DefaultTransport
 		}
 		apiClient.GetClient().Transport = token.NewRefreshRoundTripper(baseTransport, tp)
+		apiClient.SetRateLimitKey(api.ConnectionRateLimitKey(connection))
 		logger.Info("Installed oauth2 token refresh round tripper for Jira connection %d", connection.ID)
 	} else {
 		apiClient, err = api.NewApiClientFromConnection(taskCtx.GetContext(), taskCtx, connection)

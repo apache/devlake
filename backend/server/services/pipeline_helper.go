@@ -243,3 +243,47 @@ func fillPipelineDetail(pipeline *models.Pipeline) errors.Error {
 	}
 	return nil
 }
+
+// FillPipelinesProjectName sets ProjectName on the given pipelines, see fillPipelinesProjectNameWith.
+func FillPipelinesProjectName(pipelines ...*models.Pipeline) errors.Error {
+	return fillPipelinesProjectNameWith(db, pipelines)
+}
+
+// fillPipelinesProjectNameWith sets ProjectName on each pipeline from its blueprint.
+// It loads all referenced blueprints with a single query so that listing a page of
+// pipelines does not issue one query per row. Pipelines without a blueprint
+// (e.g. created directly through POST /pipelines) are left untouched.
+func fillPipelinesProjectNameWith(tx dal.Dal, pipelines []*models.Pipeline) errors.Error {
+	blueprintIds := make([]uint64, 0, len(pipelines))
+	seen := make(map[uint64]bool, len(pipelines))
+	for _, p := range pipelines {
+		if p == nil || p.BlueprintId == 0 || seen[p.BlueprintId] {
+			continue
+		}
+		seen[p.BlueprintId] = true
+		blueprintIds = append(blueprintIds, p.BlueprintId)
+	}
+	if len(blueprintIds) == 0 {
+		return nil
+	}
+	var blueprints []models.Blueprint
+	err := tx.All(
+		&blueprints,
+		dal.Select("id, project_name"),
+		dal.From(&models.Blueprint{}),
+		dal.Where("id IN ?", blueprintIds),
+	)
+	if err != nil {
+		return errors.Default.Wrap(err, "error getting the project names of pipeline blueprints")
+	}
+	projectNames := make(map[uint64]string, len(blueprints))
+	for _, bp := range blueprints {
+		projectNames[bp.ID] = bp.ProjectName
+	}
+	for _, p := range pipelines {
+		if p != nil {
+			p.ProjectName = projectNames[p.BlueprintId]
+		}
+	}
+	return nil
+}

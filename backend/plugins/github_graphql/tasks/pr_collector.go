@@ -74,9 +74,8 @@ type GraphqlQueryPr struct {
 	} `graphql:"labels(first: 100)"`
 	Author    *GraphqlInlineActorQuery
 	Assignees struct {
-		// FIXME now domain layer just support one assignee
 		Assignees []GraphqlInlineAccountQuery `graphql:"nodes"`
-	} `graphql:"assignees(first: 1)"`
+	} `graphql:"assignees(first: 100)"`
 	ClosedAt    *time.Time
 	MergedAt    *time.Time
 	UpdatedAt   time.Time

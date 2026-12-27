@@ -48,6 +48,31 @@ type TaskProgressDetail struct {
 	SubTaskNumber        int    `json:"subTaskNumber"`
 	CollectSubtaskNumber int    `json:"collectSubtaskNumber"`
 	OtherSubtaskNumber   int    `json:"otherSubtaskNumber"`
+
+	// the subtask progress last written to _devlake_subtasks, so that it is written at most once per
+	// ProgressPersistInterval instead of once per record
+	persistedSubTaskName     string
+	persistedFinishedRecords int
+	persistedAt              time.Time
+}
+
+// MarkPersisted records that FinishedRecords of the current subtask has been written to the database at t.
+func (d *TaskProgressDetail) MarkPersisted(t time.Time) {
+	d.persistedSubTaskName = d.SubTaskName
+	d.persistedFinishedRecords = d.FinishedRecords
+	d.persistedAt = t
+}
+
+// NeedsPersist tells whether FinishedRecords of the current subtask changed since it was last written to
+// the database and, unless force is set, whether the last write is at least interval old.
+func (d *TaskProgressDetail) NeedsPersist(now time.Time, interval time.Duration, force bool) bool {
+	if d.SubTaskName == "" {
+		return false
+	}
+	if d.persistedSubTaskName == d.SubTaskName && d.persistedFinishedRecords == d.FinishedRecords {
+		return false
+	}
+	return force || d.persistedSubTaskName != d.SubTaskName || now.Sub(d.persistedAt) >= interval
 }
 
 type NewTask struct {

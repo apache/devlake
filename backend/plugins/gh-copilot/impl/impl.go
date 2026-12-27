@@ -18,6 +18,8 @@ limitations under the License.
 package impl
 
 import (
+	"fmt"
+
 	"github.com/apache/devlake/core/context"
 	"github.com/apache/devlake/core/dal"
 	"github.com/apache/devlake/core/errors"
@@ -40,6 +42,7 @@ var _ interface {
 	plugin.DataSourcePluginBlueprintV200
 	plugin.PluginMigration
 	plugin.CloseablePluginTask
+	plugin.PluginTaskScopeKey
 } = (*GhCopilot)(nil)
 
 // GhCopilot is the plugin entrypoint implementing DevLake interfaces.
@@ -167,4 +170,17 @@ func (p GhCopilot) MigrationScripts() []plugin.MigrationScript {
 
 func (p GhCopilot) Close(taskCtx plugin.TaskContext) errors.Error {
 	return nil
+}
+
+// TaskScopeKey makes tasks for the same organization or enterprise wait for
+// each other, see plugin.PluginTaskScopeKey.
+func (p GhCopilot) TaskScopeKey(options map[string]interface{}) (string, errors.Error) {
+	var op tasks.GhCopilotOptions
+	if err := helper.Decode(options, &op, nil); err != nil {
+		return "", err
+	}
+	if op.ConnectionId == 0 || op.ScopeId == "" {
+		return "", nil
+	}
+	return fmt.Sprintf("%d:%s", op.ConnectionId, op.ScopeId), nil
 }

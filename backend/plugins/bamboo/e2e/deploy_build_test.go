@@ -104,7 +104,9 @@ func TestBambooDeployBuildDataFlow(t *testing.T) {
 		IgnoreTypes:  []interface{}{common.NoPKModel{}},
 		IgnoreFields: []string{"created_date", "queued_date", "started_date", "finished_date"},
 	})
-	dataflowTester.VerifyTableWithOptions(&devops.CicdDeploymentCommit{}, e2ehelper.TableOptions{
+
+	dataflowTester.Subtask(tasks.ConvertDeployBuildsToDeploymentMeta, taskData)
+	dataflowTester.VerifyTableWithOptions(&devops.CICDDeployment{}, e2ehelper.TableOptions{
 		CSVRelPath:   "./snapshot_tables/cicd_deployments.csv",
 		IgnoreTypes:  []interface{}{common.NoPKModel{}},
 		IgnoreFields: []string{"created_date", "queued_date", "started_date", "finished_date"},

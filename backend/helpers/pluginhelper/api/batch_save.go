@@ -20,8 +20,10 @@ package api
 import (
 	"fmt"
 	"reflect"
+	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/apache/devlake/core/context"
 	"github.com/apache/devlake/core/dal"
@@ -128,7 +130,23 @@ func (c *BatchSave) flushWithoutLocking() errors.Error {
 	if c.tableName != "" {
 		clauses = append(clauses, dal.From(c.tableName))
 	}
-	err := c.db.CreateOrUpdate(c.slots.Slice(0, c.current).Interface(), clauses...)
+	batch := c.slots.Slice(0, c.current)
+	// Several tasks may upsert the same rows at the same time, e.g. two Jira boards sharing
+	// issues both write issue_changelogs. A multi-row upsert locks its rows one by one in the
+	// order they are listed, so two batches that list shared rows in different orders can
+	// each hold a row the other one waits for: the database reports a deadlock and fails one
+	// of the tasks. Listing every batch in primary key order makes all writers take their
+	// locks in the same order, which rules that cycle out.
+	sortByPrimaryKey(batch, c.primaryKey)
+	err := c.db.CreateOrUpdate(batch.Interface(), clauses...)
+	// Ordering cannot cover every lock a database takes (index gaps, other statements on the
+	// same table). The database aborts only the statement it picked as the deadlock victim,
+	// and a batch is a single statement, so running it again is safe.
+	for attempt := 1; err != nil && isDeadlock(err) && attempt <= deadlockRetries; attempt++ {
+		c.log.Warn(err, "deadlock while saving a batch of %d records, retrying (%d/%d)", c.current, attempt, deadlockRetries)
+		time.Sleep(time.Duration(attempt) * deadlockRetryDelay)
+		err = c.db.CreateOrUpdate(batch.Interface(), clauses...)
+	}
 	if err != nil {
 		c.lastErr = err
 		return err
@@ -147,6 +165,65 @@ func (c *BatchSave) Close() errors.Error {
 		return c.flushWithoutLocking()
 	}
 	return nil
+}
+
+const deadlockRetries = 3
+
+var deadlockRetryDelay = 100 * time.Millisecond
+
+// isDeadlock reports whether err is a deadlock reported by PostgreSQL (SQLSTATE 40P01) or
+// MySQL (error 1213). The drivers' messages are matched, as IsDuplicationError does, so that
+// this package does not depend on database drivers.
+func isDeadlock(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "SQLSTATE 40P01") || strings.Contains(msg, "Error 1213")
+}
+
+// sortByPrimaryKey sorts a slice of struct pointers by their primary key fields
+func sortByPrimaryKey(slots reflect.Value, primaryKey []reflect.StructField) {
+	sort.Sort(&byPrimaryKey{slots: slots, swap: reflect.Swapper(slots.Interface()), primaryKey: primaryKey})
+}
+
+type byPrimaryKey struct {
+	slots      reflect.Value
+	swap       func(i, j int)
+	primaryKey []reflect.StructField
+}
+
+func (s *byPrimaryKey) Len() int      { return s.slots.Len() }
+func (s *byPrimaryKey) Swap(i, j int) { s.swap(i, j) }
+func (s *byPrimaryKey) Less(i, j int) bool {
+	a, b := s.slots.Index(i).Elem(), s.slots.Index(j).Elem()
+	for _, key := range s.primaryKey {
+		if c := compareValues(a.FieldByIndex(key.Index), b.FieldByIndex(key.Index)); c != 0 {
+			return c < 0
+		}
+	}
+	return false
+}
+
+func compareValues(a, b reflect.Value) int {
+	switch a.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return cmpOrdered(a.Int(), b.Int())
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return cmpOrdered(a.Uint(), b.Uint())
+	case reflect.String:
+		return strings.Compare(a.String(), b.String())
+	default:
+		// Any order works as long as every writer uses the same one.
+		return strings.Compare(fmt.Sprintf("%v", a.Interface()), fmt.Sprintf("%v", b.Interface()))
+	}
+}
+
+func cmpOrdered[T int64 | uint64](a, b T) int {
+	switch {
+	case a < b:
+		return -1
+	case a > b:
+		return 1
+	}
+	return 0
 }
 
 func getKeyValue(iface interface{}, primaryKey []reflect.StructField) string {

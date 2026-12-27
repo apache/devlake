@@ -69,13 +69,6 @@ func NewGitlabApiClient(taskCtx plugin.TaskContext, connection *models.GitlabCon
 	return CreateGitlabAsyncApiClient(taskCtx, apiClient, connection)
 }
 
-func ignoreHTTPStatus403(res *http.Response) errors.Error {
-	if res.StatusCode == http.StatusForbidden {
-		return api.ErrIgnoreAndContinue
-	}
-	return nil
-}
-
 func ignoreHTTPStatus404(res *http.Response) errors.Error {
 	if res.StatusCode == http.StatusNotFound {
 		return api.ErrIgnoreAndContinue

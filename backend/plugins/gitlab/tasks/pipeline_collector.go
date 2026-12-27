@@ -43,6 +43,10 @@ var CollectApiPipelinesMeta = plugin.SubTaskMeta{
 }
 
 func CollectApiPipelines(taskCtx plugin.SubTaskContext) errors.Error {
+	if skipIfFeatureDisabled(taskCtx, FeatureBuilds) {
+		return nil
+	}
+	guard := newFeatureGuard(taskCtx, FeatureBuilds)
 	rawDataSubTaskArgs, data := CreateRawDataSubTaskArgs(taskCtx, RAW_PIPELINE_TABLE)
 	apiCollector, err := helper.NewStatefulApiCollector(*rawDataSubTaskArgs)
 	if err != nil {
@@ -72,11 +76,11 @@ func CollectApiPipelines(taskCtx plugin.SubTaskContext) errors.Error {
 			return query, nil
 		},
 		ResponseParser: GetRawMessageFromResponse,
-		AfterResponse:  ignoreHTTPStatus403, // ignore 403 for CI/CD disable
+		AfterResponse:  guard.AfterResponse,
 	})
 	if err != nil {
 		return err
 	}
 
-	return apiCollector.Execute()
+	return guard.Finish(apiCollector.Execute(), rawDataSubTaskArgs)
 }

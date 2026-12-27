@@ -117,6 +117,20 @@ func TestIncidentDataFlow(t *testing.T) {
 			IgnoreTypes: []any{common.Model{}},
 		},
 	)
+	// another connection to the same Opsgenie account stores the same
+	// responders, and also has the user and team behind them; none of it may
+	// leak into the issues of connection 1
+	require.NoError(t, dataflowTester.Dal.CreateOrUpdate([]*models.Responder{
+		{ConnectionId: 2, Id: "b3948a43-fee8-4adc-b7bd-3ac58919f4eb", Type: "user"},
+		{ConnectionId: 2, Id: "c0259fb8-2068-48c5-ae09-1b116e3579b1", Type: "team"},
+	}))
+	require.NoError(t, dataflowTester.Dal.CreateOrUpdate(&models.User{
+		ConnectionId: 2, Id: "b3948a43-fee8-4adc-b7bd-3ac58919f4eb", Username: "other@example.com", FullName: "Other Connection User",
+	}))
+	require.NoError(t, dataflowTester.Dal.CreateOrUpdate(&models.Team{
+		ConnectionId: 2, Id: "c0259fb8-2068-48c5-ae09-1b116e3579b1", Name: "other_connection_team",
+	}))
+
 	dataflowTester.FlushTabler(&ticket.Issue{})
 	dataflowTester.FlushTabler(&ticket.IssueAssignee{})
 	dataflowTester.FlushTabler(&ticket.BoardIssue{})

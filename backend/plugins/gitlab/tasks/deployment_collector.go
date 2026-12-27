@@ -48,6 +48,10 @@ var CollectDeploymentMeta = plugin.SubTaskMeta{
 }
 
 func CollectDeployment(taskCtx plugin.SubTaskContext) errors.Error {
+	if skipIfFeatureDisabled(taskCtx, FeatureEnvironments) {
+		return nil
+	}
+	guard := newFeatureGuard(taskCtx, FeatureEnvironments)
 	rawDataSubTaskArgs, data := CreateRawDataSubTaskArgs(taskCtx, RAW_DEPLOYMENT)
 	apiCollector, err := helper.NewStatefulApiCollector(*rawDataSubTaskArgs)
 	if err != nil {
@@ -79,10 +83,11 @@ func CollectDeployment(taskCtx plugin.SubTaskContext) errors.Error {
 			return query, nil
 		},
 		GetTotalPages:  GetTotalPagesFromResponse,
+		AfterResponse:  guard.AfterResponse,
 		ResponseParser: GetRawMessageFromResponse,
 	})
 	if err != nil {
 		return err
 	}
-	return apiCollector.Execute()
+	return guard.Finish(apiCollector.Execute(), rawDataSubTaskArgs)
 }

@@ -51,6 +51,9 @@ var ConvertDeploymentMeta = plugin.SubTaskMeta{
 // But in GitLab, all deployments have commits, so there is no need to change it.
 func ConvertDeployment(subtaskCtx plugin.SubTaskContext) errors.Error {
 	subtaskCommonArgs, data := CreateSubtaskCommonArgs(subtaskCtx, RAW_DEPLOYMENT)
+	if data.RegexEnricher != nil {
+		subtaskCommonArgs.SubtaskConfig = data.RegexEnricher.PlainMap()
+	}
 	db := subtaskCtx.GetDal()
 
 	repo := &models.GitlabProject{}

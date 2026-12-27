@@ -76,11 +76,17 @@ func ExtractPrs(taskCtx plugin.SubTaskContext) errors.Error {
 		},
 		BeforeExtract: func(rawL *GraphqlQueryPr, stateManager *api.SubtaskStateManager) errors.Error {
 			if stateManager.IsIncremental() {
-				// an incremental run keeps the rows of the previous runs, so the labels
-				// of a pull request that is extracted again have to make room for the new ones
-				return db.Delete(
+				// an incremental run keeps the rows of the previous runs, so the labels and
+				// assignees of a pull request that is extracted again have to make room for the new ones
+				if err := db.Delete(
 					&models.GithubPrLabel{},
 					dal.Where("connection_id = ? AND pull_id = ?", data.Options.ConnectionId, rawL.DatabaseId),
+				); err != nil {
+					return err
+				}
+				return db.Delete(
+					&models.GithubPrAssignee{},
+					dal.Where("connection_id = ? AND pull_request_id = ?", data.Options.ConnectionId, rawL.DatabaseId),
 				)
 			}
 			return nil
@@ -92,6 +98,20 @@ func ExtractPrs(taskCtx plugin.SubTaskContext) errors.Error {
 				return nil, err
 			}
 			extractGraphqlPreAccount(&results, rawL.Author.Account(), data.Options.GithubId, data.Options.ConnectionId)
+			for _, node := range rawL.Assignees.Assignees {
+				assignee := node.Account()
+				if assignee.Id == 0 {
+					continue
+				}
+				extractGraphqlPreAccount(&results, assignee, data.Options.GithubId, data.Options.ConnectionId)
+				results = append(results, &models.GithubPrAssignee{
+					ConnectionId:  data.Options.ConnectionId,
+					PullRequestId: githubPr.GithubId,
+					AccountId:     assignee.Id,
+					RepoId:        data.Options.GithubId,
+					Username:      assignee.Login,
+				})
+			}
 			for _, label := range rawL.Labels.Nodes {
 				results = append(results, &models.GithubPrLabel{
 					ConnectionId: data.Options.ConnectionId,

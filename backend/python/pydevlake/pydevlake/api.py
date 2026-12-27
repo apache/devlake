@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+from email.utils import mktime_tz, parsedate_tz
 from typing import Optional, Union
 from urllib.parse import urlencode
 from http import HTTPStatus
@@ -115,6 +116,11 @@ class APIBase:
         if request is ABORT:
             return ABORT
 
+        response = self._send_request(request)
+        return self._apply_hooks(response, self.response_hooks())
+
+    def _send_request(self, request: Request) -> Response:
+        """Send a prepared request without running the hook chain again."""
         proxies = {}
         if self.proxy:
             proxies['http'] = self.proxy
@@ -126,16 +132,12 @@ class APIBase:
             proxies=proxies
         )
 
-        response = Response(
+        return Response(
             request=request,
             status=res.status_code,
             body=res.content,
             headers=res.headers
         )
-
-        response = self._apply_hooks(response, self.response_hooks())
-
-        return response
 
     def _apply_hooks(self, target, hooks):
         for hook in hooks:
@@ -305,14 +307,24 @@ class APIException(Exception):
         return f'APIException: {self.response} body: {body}'
 
 
+def _retry_after_seconds(value: str) -> float:
+    """Retry-After can be delay seconds or an HTTP date (RFC 9110, section 10.2.3)."""
+    value = value.strip()
+    try:
+        if value.isascii() and value.isdecimal():
+            return int(value)
+        retry_at = parsedate_tz(value)
+        if retry_at is not None:
+            return max(0, mktime_tz(retry_at) - time.time())
+    except (ValueError, OverflowError):
+        pass
+    return 60
+
+
 class API(APIBase):
     """
-    Provides hooks for:
-    - pagination: define the `paginator` property in subclasses
-
-    # TODO:
-    - Error handling response hook: retries,
-    - Rate limitation
+    Retry rate-limited requests and raise APIException on HTTP errors.
+    Define the `paginator` property in subclasses for paginated responses.
     """
     @property
     def paginator(self) -> Paginator:
@@ -323,17 +335,14 @@ class API(APIBase):
 
     @response_hook
     def pause_if_too_many_requests(self, response: Response):
-        """
-        Pause execution if a response has a 429 status TOO_MANY_REQUEST.
-        for the number of seconds indicated in the 'Retry-After' header,
-        or 60 seconds if this header is missing.
-        Retry the failed request afterwards.
-        """
-        if response.status == HTTPStatus.TOO_MANY_REQUESTS:
-            retry_after = response.headers.get('Retry-After', 60)
-            logger.warning(f'Got TOO_MANY_REQUESTS response, sleep {int(retry_after)} seconds')
-            time.sleep(retry_after)
-            return self.send(response.request)
+        """Retry a rate-limited request up to three times before handle_error runs."""
+        for _ in range(3):
+            if response.status != HTTPStatus.TOO_MANY_REQUESTS:
+                break
+            delay = _retry_after_seconds(response.headers.get('Retry-After', ''))
+            logger.warning('Got TOO_MANY_REQUESTS response, sleep %s seconds', delay)
+            time.sleep(delay)
+            response = self._send_request(response.request)
         return response
 
     @response_hook

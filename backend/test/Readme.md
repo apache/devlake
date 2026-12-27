@@ -52,3 +52,15 @@ go test -count=1 -v -run TestBlueprintPlanFailureDatabase ./server/services
 
 Each database subtest is skipped when its DSN is unset; ordinary unit tests do not
 require database servers.
+
+### Task scope lock database tests
+
+`TestTaskScopeLockDatabase` and `TestRunTaskScopeLockDatabase` verify that tasks
+for the same scope (for example the same Jira board in two blueprints) never run
+at the same time, that different scopes still run in parallel, and that locks of
+tasks that are no longer running are taken over. They use the same DSN variables
+as above and empty the task, pipeline and lock tables:
+
+```bash
+go test -count=1 -v -run 'TestTaskScopeLockDatabase|TestRunTaskScopeLockDatabase' ./core/runner
+```

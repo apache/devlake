@@ -37,6 +37,9 @@ type GitlabTaskData struct {
 	ApiClient     *helper.ApiAsyncClient
 	ProjectCommit *models.GitlabProjectCommit
 	RegexEnricher *helper.RegexEnricher
+	// ProjectFeatures is nil when the project could not be looked up; all
+	// features then count as enabled.
+	ProjectFeatures GitlabProjectFeatures
 }
 
 func DecodeAndValidateTaskOptions(options map[string]interface{}) (*GitlabOptions, errors.Error) {

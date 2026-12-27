@@ -34,6 +34,7 @@ var _ interface {
 	plugin.PluginMeta
 	plugin.PluginTask
 	plugin.PluginModel
+	plugin.PluginTaskScopeKey
 } = (*GitExtractor)(nil)
 
 type GitExtractor struct{}
@@ -146,4 +147,14 @@ func (p GitExtractor) RootPkgPath() string {
 
 func (p GitExtractor) TestConnection(id uint64) errors.Error {
 	return nil
+}
+
+// TaskScopeKey makes tasks for the same repository wait for each other, see
+// plugin.PluginTaskScopeKey.
+func (p GitExtractor) TaskScopeKey(options map[string]interface{}) (string, errors.Error) {
+	var op parser.GitExtractorOptions
+	if err := helper.DecodeMapStruct(options, &op, true); err != nil {
+		return "", err
+	}
+	return op.RepoId, nil
 }

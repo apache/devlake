@@ -34,10 +34,12 @@ import (
 	"github.com/apache/devlake/core/plugin"
 	"github.com/apache/devlake/helpers/pluginhelper/api"
 	giturls "github.com/chainguard-dev/git-urls"
+	"github.com/go-playground/validator/v10"
 )
 
 var _ RepoCloner = (*GitcliCloner)(nil)
 var ErrNoData = errors.NotModified.New("No data to be collected")
+var sshProxyValidator = validator.New()
 
 // maxExtraDeepenRounds caps the extra deepen rounds in deepenUntilSince. The
 // depth doubles every round, so up to 1023 extra generations are covered.
@@ -127,12 +129,13 @@ func (g *GitcliCloner) prepareSync() errors.Error {
 	} else if remoteUrl.Scheme == "ssh" {
 		var sshCmdArgs []string
 		if taskData.Options.Proxy != "" {
-			parsedProxyURL, e := url.Parse(taskData.Options.Proxy)
+			host, port, e := sshProxyAddress(taskData.Options.Proxy)
 			if e != nil {
-				return errors.BadInput.Wrap(e, "failed to parse the proxy URL")
+				return errors.BadInput.Wrap(e, "invalid SSH proxy URL")
 			}
-			proxyCommand := "corkscrew"
-			sshCmdArgs = append(sshCmdArgs, "-o", fmt.Sprintf(`ProxyCommand="%s %s %s %%h %%p"`, proxyCommand, parsedProxyURL.Hostname(), parsedProxyURL.Port()))
+			// Git runs GIT_SSH_COMMAND through a shell, and ssh runs ProxyCommand
+			// through another shell. Validate host/port before either shell sees them.
+			sshCmdArgs = append(sshCmdArgs, "-o", shellQuote(fmt.Sprintf("ProxyCommand=corkscrew %s %s %%h %%p", host, port)))
 		}
 		// support private key
 		if taskData.Options.PrivateKey != "" {
@@ -169,13 +172,50 @@ func (g *GitcliCloner) prepareSync() errors.Error {
 					return errors.Default.New("failed to decrypt the private key")
 				}
 			}
-			sshCmdArgs = append(sshCmdArgs, fmt.Sprintf("-i %s -o StrictHostKeyChecking=no", pkFilePath))
+			sshCmdArgs = append(sshCmdArgs, fmt.Sprintf("-i %s -o StrictHostKeyChecking=no", shellQuote(pkFilePath)))
 		}
 		if len(sshCmdArgs) > 0 {
 			g.syncEnvs = append(g.syncEnvs, fmt.Sprintf("GIT_SSH_COMMAND=ssh %s", strings.Join(sshCmdArgs, " ")))
 		}
 	}
 	return nil
+}
+
+// sshProxyAddress accepts only host and port values that can safely be passed
+// as individual arguments to corkscrew's shell-based ProxyCommand.
+func sshProxyAddress(raw string) (string, string, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", "", err
+	}
+	if (u.Scheme != "http" && u.Scheme != "https") || u.User != nil ||
+		(u.Path != "" && u.Path != "/") || u.ForceQuery || u.RawQuery != "" ||
+		strings.Contains(raw, "#") || u.Opaque != "" {
+		return "", "", fmt.Errorf("proxy must be an HTTP(S) URL with only a host and port")
+	}
+	host, port := u.Hostname(), u.Port()
+	if host == "" || port == "" {
+		return "", "", fmt.Errorf("proxy host and port are required")
+	}
+	// url.Parse does not validate DNS names. Validate both possible host
+	// forms before inserting the address into ssh's shell-based ProxyCommand.
+	if err := sshProxyValidator.Var(host, "hostname_rfc1123|ip"); err != nil {
+		return "", "", fmt.Errorf("invalid proxy host: %w", err)
+	}
+	n, err := strconv.Atoi(port)
+	if err != nil {
+		return "", "", fmt.Errorf("invalid proxy port: %w", err)
+	}
+	if err := sshProxyValidator.Var(n, "port"); err != nil {
+		return "", "", fmt.Errorf("invalid proxy port: %w", err)
+	}
+	return host, port, nil
+}
+
+// shellQuote keeps the generated SSH arguments intact when Git parses
+// GIT_SSH_COMMAND (including when TMPDIR contains spaces or shell syntax).
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 func (g *GitcliCloner) IsIncremental() bool {

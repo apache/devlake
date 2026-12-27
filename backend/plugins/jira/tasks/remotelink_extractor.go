@@ -68,24 +68,24 @@ func ExtractRemotelinks(taskCtx plugin.SubTaskContext) errors.Error {
 		}
 	}
 
-	extractor, err := api.NewApiExtractor(api.ApiExtractorArgs{
-		RawDataSubTaskArgs: api.RawDataSubTaskArgs{
-			Ctx: taskCtx,
+	// Incremental: the remote link collector only appends rows for issues
+	// updated since its last run, so only rows added since the last successful
+	// extraction are processed. A change to the patterns below switches the
+	// next run to a full sync, so existing links are matched again.
+	extractor, err := api.NewStatefulApiExtractor(&api.StatefulApiExtractorArgs[apiv2models.RemoteLink]{
+		SubtaskCommonArgs: &api.SubtaskCommonArgs{
+			SubTaskContext: taskCtx,
+			Table:          RAW_REMOTELINK_TABLE,
 			Params: JiraApiParams{
 				ConnectionId: connectionId,
 				BoardId:      boardId,
 			},
-			Table: RAW_REMOTELINK_TABLE,
+			SubtaskConfig: remotelinkExtractorConfig(scopeConfig),
 		},
-		Extract: func(row *api.RawData) ([]interface{}, errors.Error) {
+		Extract: func(raw *apiv2models.RemoteLink, row *api.RawData) ([]interface{}, errors.Error) {
 			var result []interface{}
-			var raw apiv2models.RemoteLink
-			err := errors.Convert(json.Unmarshal(row.Data, &raw))
-			if err != nil {
-				return nil, err
-			}
 			var input apiv2models.Input
-			err = errors.Convert(json.Unmarshal(row.Input, &input))
+			err := errors.Convert(json.Unmarshal(row.Input, &input))
 			if err != nil {
 				return nil, err
 			}
@@ -124,4 +124,15 @@ func ExtractRemotelinks(taskCtx plugin.SubTaskContext) errors.Error {
 	}
 
 	return extractor.Execute()
+}
+
+// remotelinkExtractorConfig holds the scope config fields that change what
+// ExtractRemotelinks produces from the same raw data.
+func remotelinkExtractorConfig(scopeConfig *models.JiraScopeConfig) map[string]interface{} {
+	config := map[string]interface{}{}
+	if scopeConfig != nil {
+		config["remotelinkCommitShaPattern"] = scopeConfig.RemotelinkCommitShaPattern
+		config["remotelinkRepoPattern"] = scopeConfig.RemotelinkRepoPattern
+	}
+	return config
 }

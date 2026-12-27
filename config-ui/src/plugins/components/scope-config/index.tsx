@@ -114,7 +114,7 @@ export const ScopeConfig = ({
             <Button
               type="primary"
               loading={operating}
-              onClick={() => handleRun(name, blueprintId, { skipCollectors: true })}
+              onClick={() => handleRun(name, blueprintId, { skipCollectors: true, fullSync: true })}
             >
               Re-transform now
             </Button>
@@ -142,7 +142,7 @@ export const ScopeConfig = ({
                       size="small"
                       type="link"
                       loading={operating}
-                      onClick={() => handleRun(name, blueprintId, { skipCollectors: true })}
+                      onClick={() => handleRun(name, blueprintId, { skipCollectors: true, fullSync: true })}
                     >
                       Re-transform Data
                     </Button>

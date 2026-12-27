@@ -52,7 +52,8 @@ func ExtractJobs(taskCtx plugin.SubTaskContext) errors.Error {
 				ConnectionId: data.Options.ConnectionId,
 				Name:         data.Options.Name,
 			},
-			Table: RAW_JOB_TABLE,
+			Table:         RAW_JOB_TABLE,
+			SubtaskConfig: data.RegexEnricher.PlainMap(),
 		},
 		Extract: func(githubJob *models.GithubJob, row *api.RawData) ([]any, errors.Error) {
 			githubJobResult := &models.GithubJob{

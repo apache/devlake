@@ -81,6 +81,14 @@ func ConvertPullRequests(taskCtx plugin.SubTaskContext) errors.Error {
 			}
 			return db.Cursor(clauses...)
 		},
+		BeforeConvert: func(pr *models.GithubPullRequest, stateManager *api.SubtaskStateManager) errors.Error {
+			// Convert PR Assignees runs after this subtask and only adds rows, so the assignees
+			// a pull request has lost have to be removed here
+			return db.Delete(
+				&code.PullRequestAssignee{},
+				dal.Where("pull_request_id = ?", prIdGen.Generate(data.Options.ConnectionId, pr.GithubId)),
+			)
+		},
 		Convert: func(pr *models.GithubPullRequest) ([]interface{}, errors.Error) {
 			domainPr := &code.PullRequest{
 				DomainEntity: domainlayer.DomainEntity{

@@ -63,6 +63,7 @@ func ConvertIncidents(taskCtx plugin.SubTaskContext) errors.Error {
 		dal.Join(`LEFT JOIN _tool_pagerduty_assignments AS pa ON pa.connection_id = pi.connection_id AND pa.incident_number = pi.number`),
 		dal.Join(`LEFT JOIN _tool_pagerduty_users AS pu ON pu.connection_id = pa.connection_id AND pu.id = pa.user_id`),
 		dal.Where("pi.connection_id = ? AND pi.service_id = ?", data.Options.ConnectionId, data.Options.ServiceId),
+		dal.Orderby("pi.number, pa.assigned_at"),
 	)
 	if err != nil {
 		return err

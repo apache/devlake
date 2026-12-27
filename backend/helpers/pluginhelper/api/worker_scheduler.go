@@ -54,6 +54,8 @@ type WorkerScheduler struct {
 	counter      int32
 	logger       log.Logger
 	tickInterval time.Duration
+	// sharedPacer, when set, also paces this scheduler together with others
+	sharedPacer *sharedPacer
 }
 
 //var callframeEnabled = os.Getenv("ASYNC_CF") == "true"
@@ -112,6 +114,11 @@ func (s *WorkerScheduler) SubmitBlocking(task func() errors.Error) {
 		case <-s.ctx.Done():
 			panic(s.ctx.Err())
 		case <-s.ticker.C:
+			if s.sharedPacer != nil {
+				if err := s.sharedPacer.Wait(s.ctx); err != nil {
+					panic(err)
+				}
+			}
 			telemetry.RecordSchedulerWait(s.ctx, time.Since(submittedAt))
 			err := task()
 			if err != nil {
@@ -184,6 +191,10 @@ func (s *WorkerScheduler) WaitAsync() errors.Error {
 func (s *WorkerScheduler) Reset(interval time.Duration) {
 	s.tickInterval = interval
 	s.ticker.Reset(interval)
+	// other clients of the same connection must slow down (or speed up) too
+	if s.sharedPacer != nil {
+		s.sharedPacer.setInterval(interval)
+	}
 }
 
 // GetTickInterval returns current tick interval of the WorkScheduler

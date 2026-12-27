@@ -19,6 +19,7 @@ package e2e
 
 import (
 	"testing"
+	"time"
 
 	"github.com/apache/devlake/core/models/domainlayer/code"
 	"github.com/apache/devlake/core/models/domainlayer/ticket"
@@ -26,6 +27,7 @@ import (
 	"github.com/apache/devlake/plugins/github/impl"
 	"github.com/apache/devlake/plugins/github/models"
 	"github.com/apache/devlake/plugins/github/tasks"
+	"github.com/stretchr/testify/require"
 )
 
 func TestCommentDataFlow(t *testing.T) {
@@ -117,6 +119,25 @@ func TestCommentDataFlow(t *testing.T) {
 			"_raw_data_remark",
 		},
 	)
+
+	// Comments of an issue / pull request with the same id under another
+	// connection must not be converted as comments of connection 1.
+	require.NoError(t, dataflowTester.Dal.CreateOrUpdate(&models.GithubIssueComment{
+		ConnectionId:    2,
+		GithubId:        999000001,
+		IssueId:         346842831,
+		Body:            "other connection issue comment",
+		GithubCreatedAt: time.Date(2023, 3, 1, 8, 0, 0, 0, time.UTC),
+		GithubUpdatedAt: time.Date(2023, 3, 1, 8, 0, 0, 0, time.UTC),
+	}))
+	require.NoError(t, dataflowTester.Dal.CreateOrUpdate(&models.GithubPrComment{
+		ConnectionId:    2,
+		GithubId:        999000002,
+		PullRequestId:   292246524,
+		Body:            "other connection pr comment",
+		GithubCreatedAt: time.Date(2023, 3, 1, 8, 0, 0, 0, time.UTC),
+		GithubUpdatedAt: time.Date(2023, 3, 1, 8, 0, 0, 0, time.UTC),
+	}))
 
 	// verify comment conversion
 	dataflowTester.FlushTabler(&ticket.IssueComment{})
