@@ -26,6 +26,7 @@ import (
 
 	"github.com/apache/devlake/core/errors"
 	"github.com/apache/devlake/core/log"
+	"github.com/apache/devlake/core/telemetry"
 
 	"github.com/panjf2000/ants/v2"
 )
@@ -94,6 +95,9 @@ func (s *WorkerScheduler) SubmitBlocking(task func() errors.Error) {
 		return
 	}
 	s.waitGroup.Add(1)
+	// measured from submission, so it covers both waiting for a free worker
+	// and waiting for the rate limiter tick
+	submittedAt := time.Now()
 	s.checkError(s.pool.Submit(func() {
 		defer s.waitGroup.Done()
 
@@ -115,6 +119,7 @@ func (s *WorkerScheduler) SubmitBlocking(task func() errors.Error) {
 					panic(err)
 				}
 			}
+			telemetry.RecordSchedulerWait(s.ctx, time.Since(submittedAt))
 			err := task()
 			if err != nil {
 				panic(err)

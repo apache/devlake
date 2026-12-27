@@ -49,6 +49,11 @@ func CreateAppBasicRes() context.BasicRes {
 	if err != nil {
 		panic(err)
 	}
+	if sqlDB, e := db.DB(); e == nil {
+		if e = RegisterDBPoolTelemetry(sqlDB, db.Dialector.Name()); e != nil {
+			logger.Warn(e, "failed to register database pool metrics")
+		}
+	}
 	dalgorm.Init(cfg.GetString(plugin.EncodeKeyEnvStr))
 	return CreateBasicRes(cfg, logger, db)
 }
