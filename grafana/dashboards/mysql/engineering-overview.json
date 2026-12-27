@@ -1277,6 +1277,7 @@
     },
     {
       "datasource": {"type": "mysql", "uid": "devlake-mysql-api"},
+      "description": "Share of the PRs created in the selected month that are not linked to any issue. Lower is better.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1344,7 +1345,7 @@
           "metricColumn": "none",
           "queryType": "randomWalk",
           "rawQuery": true,
-          "rawSql": "select \n  100*count(distinct case when pr.id in (select pull_request_id from pull_request_issues) then pr.id else null end)/count(distinct pr.id) as unlinked_pr_rate\nfrom pull_requests pr\njoin project_mapping pm on pr.base_repo_id = pm.row_id and pm.table = 'repos' \nwhere \n  pm.project_name in (${project})\n  and date(pr.created_date) between STR_TO_DATE('$month','%Y-%m-%d') and STR_TO_DATE('$month','%Y-%m-%d') + INTERVAL 1 MONTH",
+          "rawSql": "select \n  100*count(distinct case when not exists (select 1 from pull_request_issues pri where pri.pull_request_id = pr.id) then pr.id else null end)/count(distinct pr.id) as unlinked_pr_rate\nfrom pull_requests pr\njoin project_mapping pm on pr.base_repo_id = pm.row_id and pm.table = 'repos' \nwhere \n  pm.project_name in (${project})\n  and date(pr.created_date) >= STR_TO_DATE('$month','%Y-%m-%d') and date(pr.created_date) < STR_TO_DATE('$month','%Y-%m-%d') + INTERVAL 1 MONTH",
           "refId": "A",
           "select": [
             [
@@ -1390,6 +1391,7 @@
     },
     {
       "datasource": {"type": "mysql", "uid": "devlake-mysql-api"},
+      "description": "Share of the PRs created in each month that are not linked to any issue. Lower is better.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1483,7 +1485,7 @@
           "metricColumn": "none",
           "queryType": "randomWalk",
           "rawQuery": true,
-          "rawSql": "select\n  DATE_ADD(date(created_date), INTERVAL -DAY(date(created_date))+1 DAY) as time,\n  COALESCE(pr.sub_project, 'All') as sub_project,\n  100*count(distinct case when pr.id in (select pull_request_id from pull_request_issues) then pr.id else null end)/count(distinct pr.id) as unlinked_pr_rate\nfrom pull_requests pr\njoin project_mapping pm on pr.base_repo_id = pm.row_id and pm.table = 'repos' \nwhere pm.project_name in (${project})\nand $__timeFilter(created_date)\nand created_date >= DATE_ADD(DATE_ADD($__timeFrom(), INTERVAL -DAY($__timeFrom())+1 DAY), INTERVAL +1 MONTH)\ngroup by time, pr.sub_project",
+          "rawSql": "select\n  DATE_ADD(date(created_date), INTERVAL -DAY(date(created_date))+1 DAY) as time,\n  COALESCE(pr.sub_project, 'All') as sub_project,\n  100*count(distinct case when not exists (select 1 from pull_request_issues pri where pri.pull_request_id = pr.id) then pr.id else null end)/count(distinct pr.id) as unlinked_pr_rate\nfrom pull_requests pr\njoin project_mapping pm on pr.base_repo_id = pm.row_id and pm.table = 'repos' \nwhere pm.project_name in (${project})\nand $__timeFilter(created_date)\nand created_date >= DATE_ADD(DATE_ADD($__timeFrom(), INTERVAL -DAY($__timeFrom())+1 DAY), INTERVAL +1 MONTH)\ngroup by time, pr.sub_project",
           "refId": "A",
           "select": [
             [
