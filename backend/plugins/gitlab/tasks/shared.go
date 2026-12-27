@@ -46,6 +46,7 @@ const (
 	StatusCanceling          = "canceling"
 	StatusRunning            = "running"
 	StatusWaitingForResource = "waiting_for_resource"
+	StatusWaitingForCallback = "waiting_for_callback"
 	StatusPending            = "pending"
 	StatusPreparing          = "preparing"
 	StatusCreated            = "created"
