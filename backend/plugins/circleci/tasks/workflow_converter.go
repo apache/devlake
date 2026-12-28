@@ -84,14 +84,10 @@ func ConvertWorkflows(taskCtx plugin.SubTaskContext) errors.Error {
 					Default: devops.STATUS_OTHER,
 				}, userTool.Status),
 				OriginalStatus: userTool.Status,
-				Result: devops.GetResult(&devops.ResultRule{
-					Success: []string{"success"},
-					Failure: []string{"failed", "failing", "error"}, // not_run,canceled
-					Default: devops.RESULT_DEFAULT,
-				}, userTool.Status),
-				Type:         data.RegexEnricher.ReturnNameIfMatched(devops.DEPLOYMENT, userTool.Name),
-				Environment:  data.RegexEnricher.ReturnNameIfOmittedOrMatched(devops.PRODUCTION, userTool.Name),
-				DisplayTitle: fmt.Sprintf("%s#%d", userTool.Name, userTool.PipelineNumber),
+				Result:         devops.GetResult(workflowResultRule, userTool.Status),
+				Type:           data.RegexEnricher.ReturnNameIfMatched(devops.DEPLOYMENT, userTool.Name),
+				Environment:    data.RegexEnricher.ReturnNameIfOmittedOrMatched(devops.PRODUCTION, userTool.Name),
+				DisplayTitle:   fmt.Sprintf("%s#%d", userTool.Name, userTool.PipelineNumber),
 			}
 			result := make([]interface{}, 0, 2)
 			result = append(result, pipeline)
@@ -119,4 +115,15 @@ func ConvertWorkflows(taskCtx plugin.SubTaskContext) errors.Error {
 	}
 
 	return converter.Execute()
+}
+
+// workflowResultRule maps the workflow statuses of
+// https://circleci.com/docs/api/v2/index.html#operation/getWorkflowById
+// A canceled workflow finished without succeeding, so it is a failure; the
+// GitHub and GitLab plugins map canceled runs to FAILURE as well. A not_run
+// workflow never ran and keeps the default result.
+var workflowResultRule = &devops.ResultRule{
+	Success: []string{"success"},
+	Failure: []string{"failed", "failing", "error", "canceled"},
+	Default: devops.RESULT_DEFAULT,
 }
