@@ -130,11 +130,8 @@ func ConvertStages(taskCtx plugin.SubTaskContext) (err errors.Error) {
 				durationMillis = int64(0)
 			}
 			durationSec := float64(durationMillis / 1e3)
-			jenkinsTaskResult := devops.GetResult(&devops.ResultRule{
-				Success: []string{SUCCESS},
-				Failure: []string{FAILED, FAILURE, ABORTED},
-				Default: devops.RESULT_DEFAULT,
-			}, body.Result)
+			// body.Result is the result of the build the stage belongs to
+			jenkinsTaskResult := convertBuildResult(body.Result)
 
 			jenkinsTaskStatus := convertStageStatus(body.Status)
 

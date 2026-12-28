@@ -99,11 +99,7 @@ func ConvertBuildsToCicdTasks(taskCtx plugin.SubTaskContext) (err errors.Error) 
 			}, jenkinsBuild.Building)
 			jenkinsPipelineResult := devops.RESULT_DEFAULT
 			if !jenkinsBuild.Building {
-				jenkinsPipelineResult = devops.GetResult(&devops.ResultRule{
-					Success: []string{SUCCESS},
-					Failure: []string{FAILURE, ABORTED},
-					Default: devops.RESULT_DEFAULT,
-				}, jenkinsBuild.Result)
+				jenkinsPipelineResult = convertBuildResult(jenkinsBuild.Result)
 			}
 			var jenkinsPipelineFinishedDate *time.Time
 			results := make([]interface{}, 0)
@@ -171,4 +167,17 @@ func ConvertBuildsToCicdTasks(taskCtx plugin.SubTaskContext) (err errors.Error) 
 	}
 
 	return converter.Execute()
+}
+
+// convertBuildResult maps the result of a finished Jenkins build to a domain
+// result. Besides ABORTED, Jenkins ends a build that did not run to the end
+// with NOT_BUILT, for example when a newer build supersedes it through
+// disableConcurrentBuilds(abortPrevious: true) or the milestone step, so both
+// count as a failure. UNSTABLE is left without a result.
+func convertBuildResult(result string) string {
+	return devops.GetResult(&devops.ResultRule{
+		Success: []string{SUCCESS},
+		Failure: []string{FAILURE, ABORTED, NOT_BUILT},
+		Default: devops.RESULT_DEFAULT,
+	}, result)
 }

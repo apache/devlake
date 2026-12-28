@@ -25,14 +25,16 @@ import (
 )
 
 const (
+	// results of a build (hudson.model.Result):
+	// https://javadoc.jenkins.io/hudson/model/Result.html
 	SUCCESS   = "SUCCESS"
 	FAILURE   = "FAILURE"
-	FAILED    = "FAILED"
 	ABORTED   = "ABORTED"
-	NOT_BUILD = "NOT_BUILD"
+	NOT_BUILT = "NOT_BUILT"
 	UNSTABLE  = "UNSTABLE"
 
 	// statuses of a stage returned by the Pipeline Stage View API (wfapi)
+	FAILED               = "FAILED"
 	NOT_EXECUTED         = "NOT_EXECUTED"
 	IN_PROGRESS          = "IN_PROGRESS"
 	PAUSED_PENDING_INPUT = "PAUSED_PENDING_INPUT"
