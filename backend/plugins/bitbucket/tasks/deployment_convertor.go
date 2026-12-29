@@ -87,26 +87,18 @@ func ConvertDeployments(taskCtx plugin.SubTaskContext) errors.Error {
 			if bitbucketDeployment.CreatedOn != nil {
 				createdAt = *bitbucketDeployment.CreatedOn
 			}
-			// COMPLETED only says the deployment ended; Result says how
-			outcome := bitbucketDeployment.Result
-			if outcome == "" && bitbucketDeployment.Status != models.COMPLETED {
-				outcome = bitbucketDeployment.Status
-			}
+			outcome := deploymentOutcome(&bitbucketDeployment.BitbucketDeployment)
 			domainDeployCommit := &devops.CicdDeploymentCommit{
 				DomainEntity: domainlayer.DomainEntity{
 					Id: idGen.Generate(data.Options.ConnectionId, bitbucketDeployment.BitbucketId),
 				},
-				CicdScopeId: repoId,
-				Name:        bitbucketDeployment.Name,
-				Result: devops.GetResult(&devops.ResultRule{
-					Success: []string{models.SUCCESSFUL},
-					Failure: []string{models.FAILED, models.ERROR, models.STOPPED, models.CANCELLED},
-					Default: devops.RESULT_DEFAULT,
-				}, outcome),
-				OriginalResult: bitbucketDeployment.Result,
+				CicdScopeId:    repoId,
+				Name:           bitbucketDeployment.Name,
+				Result:         devops.GetResult(deploymentResultRule, outcome),
+				OriginalResult: outcome,
 				Status: devops.GetStatus(&devops.StatusRule{
 					Done:       []string{models.COMPLETED, models.SUCCESSFUL, models.FAILED, models.STOPPED, models.CANCELLED},
-					InProgress: []string{models.IN_PROGRESS},
+					InProgress: []string{models.IN_PROGRESS, models.PAUSED, models.HALTED},
 					Default:    devops.STATUS_OTHER,
 				}, bitbucketDeployment.Status),
 				OriginalStatus:      bitbucketDeployment.Status,
@@ -151,4 +143,19 @@ func ConvertDeployments(taskCtx plugin.SubTaskContext) errors.Error {
 	}
 
 	return converter.Execute()
+}
+
+var deploymentResultRule = &devops.ResultRule{
+	Success: []string{models.SUCCESSFUL, models.COMPLETED},
+	Failure: []string{models.FAILED, models.ERROR, models.STOPPED, models.CANCELLED},
+	Default: devops.RESULT_DEFAULT,
+}
+
+// deploymentOutcome is the result of a deployment. A row without one was collected before the result was, or has not
+// ended: its status is all there is to go by.
+func deploymentOutcome(deployment *models.BitbucketDeployment) string {
+	if deployment.Result != "" {
+		return deployment.Result
+	}
+	return deployment.Status
 }
