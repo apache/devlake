@@ -164,6 +164,7 @@ Grafana dashboard JSON lives under both `grafana/dashboards/mysql/` and `grafana
 | **401 Unauthorized** on test connection | Invalid API key, or a User API key instead of a Team Admin key |
 | **403 Forbidden** on spend or usage events | Key lacks permission for that Admin API endpoint |
 | **429 Too Many Requests** | Rate limit exceeded — lower `rateLimitPerHour` or wait for `Retry-After` |
+| `extractUsageEvents` fails with `value too long` for a conversation ID | Older builds limit `conversation_id` to 64 characters. Upgrade and apply the database migration to store IDs up to 255 characters without truncation. |
 | Empty usage events after successful run | Selected time range has no billable events, or sync policy excludes the date range |
 | Tool max date stuck while raw advances | Deploy plugin with lookback + extract repair, then full-refresh the blueprint; verify `MAX(_raw_data_id)` in `_tool_cursor_*` catches up to `MAX(id)` in `_raw_cursor_*` |
 | Reconciliation delta on dashboard | Expected when comparing event-level charges to billing-cycle spend snapshots; see dashboard notes |
