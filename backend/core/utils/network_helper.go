@@ -40,10 +40,11 @@ func CheckDNS(domain string) errors.Error {
 // CheckNetwork FIXME ...
 func CheckNetwork(host, port string, timeout time.Duration) errors.Error {
 	var target = net.JoinHostPort(host, port)
-	_, err := net.DialTimeout("tcp", target, timeout)
+	conn, err := net.DialTimeout("tcp", target, timeout)
 	if err != nil {
 		return errors.Convert(err)
 	}
+	_ = conn.Close()
 	return nil
 }
 

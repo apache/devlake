@@ -79,7 +79,7 @@ func ConvertEpics(subtaskCtx plugin.SubTaskContext) errors.Error {
 				Title:          epic.Subject,
 				Type:           "EPIC",
 				OriginalType:   "Epic",
-				Status:         epic.Status,
+				Status:         taigaStandardStatus(epic.IsClosed),
 				OriginalStatus: epic.Status,
 				CreatedDate:    epic.CreatedDate,
 				UpdatedDate:    epic.ModifiedDate,

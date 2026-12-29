@@ -226,7 +226,7 @@ class MyPlugin(dl.Plugin):
 A data stream groups the logic for:
 - collecting the raw data from the datasource
 - extracting this raw data into a tool-specific model
-- converting the tool model into an equivalent [DevLake domain model](https://devlake.apache.org/docs/next/DataModels/DevLakeDomainLayerSchema)
+- converting the tool model into an equivalent [DevLake domain model](https://devlake.apache.org/docs/DataModels/DevLakeDomainLayerSchema/)
 
 
 ### Create a tool model
@@ -470,6 +470,14 @@ Similarly you can declare response hooks with `@response_hook`.
 Multiple hooks are executed in the order of their declaration.
 The `API` base class declares some hooks that are executed first.
 
+
+#### Rate limits
+
+On HTTP 429, `API` retries the same request up to three times with a total wait
+budget of 60 seconds per request. It uses the `Retry-After` delay or HTTP date,
+defaulting to 60 seconds if the header is missing or invalid. If the next delay
+exceeds the remaining budget, `API` raises `APIException` with the current
+response immediately. Retries do not run request hooks again.
 
 #### Pagination
 

@@ -23,6 +23,7 @@ import (
 	"net/url"
 
 	"github.com/apache/devlake/core/errors"
+	"github.com/apache/devlake/core/models/domainlayer/ticket"
 	"github.com/apache/devlake/helpers/pluginhelper/api"
 )
 
@@ -50,4 +51,14 @@ func getNextTaigaPage(_ *api.RequestData, prevPageResponse *http.Response) (inte
 		return nil, api.ErrFinishCollect
 	}
 	return nil, nil
+}
+
+// taigaStandardStatus maps a Taiga item to a DevLake standard issue status.
+// Taiga statuses are named per project, so only their is_closed flag says
+// whether the item is finished.
+func taigaStandardStatus(isClosed bool) string {
+	if isClosed {
+		return ticket.DONE
+	}
+	return ticket.TODO
 }

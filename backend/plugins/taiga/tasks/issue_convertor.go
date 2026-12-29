@@ -103,7 +103,7 @@ func ConvertIssues(subtaskCtx plugin.SubTaskContext) errors.Error {
 				Title:          taigaIssue.Subject,
 				Type:           devLakeType,
 				OriginalType:   originalType,
-				Status:         taigaIssue.Status,
+				Status:         taigaStandardStatus(taigaIssue.IsClosed),
 				OriginalStatus: taigaIssue.Status,
 				Priority:       taigaIssue.Priority,
 				CreatedDate:    taigaIssue.CreatedDate,
