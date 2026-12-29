@@ -33,6 +33,8 @@ Custom field values stay on `_tool_redmine_issues.custom_fields_json`.
 
 Issues are collected incrementally by `updated_on`. A full sync applies the project sync policy `timeAfter` as a Redmine `created_on` filter.
 
+Collection continues through short pages until the reported total is reached or Redmine returns an empty page.
+
 ## Configuration
 
 1. Enable the REST API on the Redmine instance.

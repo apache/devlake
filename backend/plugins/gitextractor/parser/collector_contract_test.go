@@ -147,6 +147,7 @@ func newCollectorContext(t *testing.T, opts *GitExtractorOptions, components []c
 		*dst = append(*dst, components...)
 	})
 	dalMock.On("Delete", mock.Anything, mock.Anything).Return(nil)
+	dalMock.On("Pluck", "id", mock.Anything, mock.Anything, mock.Anything).Return(nil)
 
 	ctx := unithelper.DummySubTaskContext(dalMock)
 	ctx.On("GetContext").Return(context.Background())
@@ -601,8 +602,8 @@ func TestCollectorCollectAllAndClose(t *testing.T) {
 		collector := newTestCollector(t, repo.Dir, "test-repo", store)
 		ctx := newCollectorContext(t, defaultOptions("test-repo"), nil)
 
-		cleanedUp := false
-		require.NoError(t, collector.SetCleanUp(func() { cleanedUp = true }))
+		var stored *Stored
+		require.NoError(t, collector.SetCleanUp(func(s Stored) { stored = &s }))
 
 		require.NoError(t, collector.CollectAll(ctx))
 		assert.Len(t, store.commits, 5)
@@ -614,7 +615,7 @@ func TestCollectorCollectAllAndClose(t *testing.T) {
 
 		require.NoError(t, collector.Close(context.Background()))
 		assert.True(t, store.closed)
-		assert.True(t, cleanedUp)
+		assert.Equal(t, &Stored{Commits: true, Branches: true, Tags: true}, stored)
 	})
 }
 

@@ -43,21 +43,28 @@ func lockDatabase() {
 		Version:  version.Version,
 	}
 	errors.Must(db.Create(lockingHistory))
-	// 2. obtain the lock: using a never released transaction
-	// This prevents multiple devlake instances from sharing the same database by locking the migration history table
-	// However, it would not work if any older devlake instances were already using the database.
-	lockingTx = db.Begin()
+
+	// 2. Hold the instance lock for the lifetime of the server.
 	c := make(chan bool, 1)
 	go func() {
-		errors.Must(lockingTx.DropTables(models.LockingStub{}.TableName()))
-		errors.Must(lockingTx.AutoMigrate(&models.LockingStub{}))
-		errors.Must(lockingTx.LockTables(dal.LockTables{{Table: "_devlake_locking_stub", Exclusive: true}}))
+		stub := &models.LockingStub{}
+		if db.Dialect() == "postgres" {
+			// DDL assigns an XID that would pin the vacuum horizon until shutdown.
+			errors.Must(db.AutoMigrate(stub))
+			lockingTx = db.Begin()
+		} else {
+			lockingTx = db.Begin()
+			errors.Must(lockingTx.DropTables(stub.TableName()))
+			errors.Must(lockingTx.AutoMigrate(stub))
+		}
+		errors.Must(lockingTx.LockTables(dal.LockTables{{Table: stub, Exclusive: true}}))
+
+		// 3. Record success only after acquiring the lock.
 		lockingHistory.Succeeded = true
 		errors.Must(db.Update(lockingHistory))
 		c <- true
 	}()
 
-	// 3. update the record
 	select {
 	case <-c:
 	case <-time.After(10 * time.Second):
