@@ -81,6 +81,13 @@ func CollectGitDiffLines(subTaskCtx plugin.SubTaskContext) errors.Error {
 	return nil
 }
 
+const (
+	collectCommitsName  = "Collect Commits"
+	collectBranchesName = "Collect Branches"
+	collectTagsName     = "Collect Tags"
+	collectDiffLineName = "Collect DiffLine"
+)
+
 func getGitRepo(subTaskCtx plugin.SubTaskContext) parser.RepoCollector {
 	taskData, ok := subTaskCtx.GetData().(*parser.GitExtractorTaskData)
 	if !ok {
@@ -95,7 +102,7 @@ func getGitRepo(subTaskCtx plugin.SubTaskContext) parser.RepoCollector {
 }
 
 var CollectGitCommitMeta = plugin.SubTaskMeta{
-	Name:             "Collect Commits",
+	Name:             collectCommitsName,
 	EntryPoint:       CollectGitCommits,
 	EnabledByDefault: true,
 	Description:      "collect git commits into Domain Layer Tables",
@@ -104,7 +111,7 @@ var CollectGitCommitMeta = plugin.SubTaskMeta{
 }
 
 var CollectGitBranchMeta = plugin.SubTaskMeta{
-	Name:             "Collect Branches",
+	Name:             collectBranchesName,
 	EntryPoint:       CollectGitBranches,
 	EnabledByDefault: true,
 	Description:      "collect git branch into Domain Layer Tables",
@@ -113,7 +120,7 @@ var CollectGitBranchMeta = plugin.SubTaskMeta{
 }
 
 var CollectGitTagMeta = plugin.SubTaskMeta{
-	Name:             "Collect Tags",
+	Name:             collectTagsName,
 	EntryPoint:       CollectGitTags,
 	EnabledByDefault: true,
 	Description:      "collect git tag into Domain Layer Tables",
@@ -122,7 +129,7 @@ var CollectGitTagMeta = plugin.SubTaskMeta{
 }
 
 var CollectGitDiffLineMeta = plugin.SubTaskMeta{
-	Name:             "Collect DiffLine",
+	Name:             collectDiffLineName,
 	EntryPoint:       CollectGitDiffLines,
 	EnabledByDefault: false,
 	Description:      "collect git commit diff line into Domain Layer Tables",

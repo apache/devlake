@@ -28,8 +28,14 @@ const (
 	TAG    = "TAG"
 )
 
+// Stored tells which collections of a run finished and are in the database.
+type Stored struct {
+	Commits, Branches, Tags bool
+}
+
 type RepoCollector interface {
-	SetCleanUp(func()) error
+	// SetCleanUp registers what Close calls last, with what this run stored
+	SetCleanUp(func(stored Stored)) error
 	Close(ctx context.Context) error
 
 	CollectAll(subtaskCtx plugin.SubTaskContext) error
