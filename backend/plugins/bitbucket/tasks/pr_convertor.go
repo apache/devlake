@@ -127,7 +127,10 @@ type prLineTotals struct {
 	Deletions     int
 }
 
-// loadPrLineTotals sums each PR's diffstat file rows; a PR without file rows (not collected, or no diff) is absent and keeps 0.
+// loadPrLineTotals sums each PR's diffstat file rows; a PR without file rows is
+// absent and keeps 0. 0 therefore means "no changes" or "not collected" (declined, a diff Bitbucket cannot compute, not
+// collected since this was added): a metric on PR size must leave out the PRs without rows in
+// _tool_bitbucket_pull_request_files.
 func loadPrLineTotals(db dal.Dal, connectionId uint64, repoId string) (map[int]prLineTotals, errors.Error) {
 	var rows []prLineTotals
 	err := db.All(

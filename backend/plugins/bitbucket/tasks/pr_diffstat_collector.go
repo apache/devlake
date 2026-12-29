@@ -18,6 +18,7 @@ limitations under the License.
 package tasks
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -54,7 +55,7 @@ func CollectApiPullRequestDiffstats(taskCtx plugin.SubTaskContext) errors.Error 
 
 	err = collectorWithState.InitCollector(helper.ApiCollectorArgs{
 		ApiClient:             data.ApiClient,
-		PageSize:              500,
+		PageSize:              100,
 		Input:                 iterator,
 		UrlTemplate:           "repositories/{{ .Params.FullName }}/pullrequests/{{ .Input.BitbucketId }}/diffstat",
 		GetNextPageCustomData: GetNextPageCustomData,
@@ -67,7 +68,7 @@ func CollectApiPullRequestDiffstats(taskCtx plugin.SubTaskContext) errors.Error 
 			}
 			return query, nil
 		},
-		ResponseParser: GetRawMessageFromResponse,
+		ResponseParser: parseDiffstatPage,
 		AfterResponse:  skipUnreadableDiffstat(taskCtx.GetLogger()),
 	})
 	if err != nil {
@@ -75,6 +76,24 @@ func CollectApiPullRequestDiffstats(taskCtx plugin.SubTaskContext) errors.Error 
 	}
 
 	return collectorWithState.Execute()
+}
+
+// diffstatEnd is saved with the entries of the last page. A collection without it stopped between two pages, and its file
+// list must not be read as the whole one.
+var diffstatEnd = json.RawMessage(`{"end_of_diffstat":true}`)
+
+func parseDiffstatPage(res *http.Response) ([]json.RawMessage, errors.Error) {
+	var page struct {
+		Values []json.RawMessage `json:"values"`
+		Next   string            `json:"next"`
+	}
+	if err := decodeResponse(res, &page); err != nil {
+		return nil, err
+	}
+	if page.Next == "" {
+		return append(page.Values, diffstatEnd), nil
+	}
+	return page.Values, nil
 }
 
 // statusDiffTooLarge is Bitbucket's answer when it cannot compute a diff in time, which happens again on every retry.

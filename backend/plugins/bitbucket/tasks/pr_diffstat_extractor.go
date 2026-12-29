@@ -49,6 +49,8 @@ type ApiPrDiffstatEntry struct {
 	Status       string             `json:"status"`
 	Old          *ApiPrDiffstatPath `json:"old"`
 	New          *ApiPrDiffstatPath `json:"new"`
+	// EndOfDiffstat marks diffstatEnd, the row saved after the last file
+	EndOfDiffstat bool `json:"end_of_diffstat"`
 }
 
 func ExtractApiPullRequestDiffstats(taskCtx plugin.SubTaskContext) errors.Error {
@@ -57,7 +59,7 @@ func ExtractApiPullRequestDiffstats(taskCtx plugin.SubTaskContext) errors.Error 
 	connectionId := data.Options.ConnectionId
 	repoId := data.Options.FullName
 	replacedPrs := map[int]bool{}
-	var newestCollection map[int]time.Time
+	var newestCollection map[int]diffstatCollection
 
 	extractor, err := api.NewStatefulApiExtractor(&api.StatefulApiExtractorArgs[ApiPrDiffstatEntry]{
 		SubtaskCommonArgs: &api.SubtaskCommonArgs{
@@ -73,8 +75,10 @@ func ExtractApiPullRequestDiffstats(taskCtx plugin.SubTaskContext) errors.Error 
 			if err := errors.Convert(json.Unmarshal(row.Input, pull)); err != nil {
 				return nil, err
 			}
-			// The raw table keeps earlier collections of a PR: only its newest one counts, and it replaces every file row.
-			if row.CreatedAt.Before(newestCollection[pull.BitbucketId]) {
+			// The raw table keeps every collection of a PR: only its newest complete one counts, and it replaces every file
+			// row. Without a complete one the PR keeps the file rows it had.
+			collection, ok := newestCollection[pull.BitbucketId]
+			if !ok || !collection.contains(row.CreatedAt) {
 				return nil, nil
 			}
 			if !replacedPrs[pull.BitbucketId] {
@@ -113,41 +117,62 @@ func ExtractApiPullRequestDiffstats(taskCtx plugin.SubTaskContext) errors.Error 
 	return extractor.Execute()
 }
 
-// newestDiffstatCollections returns, per PR, when the newest collection in the extractor's window saved its first page
-// (a request without a page parameter). Every row of one response gets the same created_at (gorm stamps one time per
-// insert), and later pages are saved after it, so rows before that time belong to older collections.
-func newestDiffstatCollections(db dal.Dal, extractor *api.StatefulApiExtractor[ApiPrDiffstatEntry]) (map[int]time.Time, errors.Error) {
+// diffstatCollection is when the first and the last page of one collection of a PR were saved.
+type diffstatCollection struct {
+	first, last time.Time
+}
+
+func (c diffstatCollection) contains(t time.Time) bool {
+	return !t.Before(c.first) && !t.After(c.last)
+}
+
+// newestDiffstatCollections returns, per PR, the newest complete collection in the extractor's window: from its first page
+// (a request without a page parameter) to the page saved with diffstatEnd. Every row of one response gets the same
+// created_at (gorm stamps one time per insert). A PR whose collections all stopped between two pages is absent.
+func newestDiffstatCollections(db dal.Dal, extractor *api.StatefulApiExtractor[ApiPrDiffstatEntry]) (map[int]diffstatCollection, errors.Error) {
 	if !db.HasTable(extractor.GetRawDataTable()) {
 		return nil, nil
 	}
 	clauses := []dal.Clause{
-		dal.Select("url, input, created_at"),
+		dal.Select("url, input, data, created_at"),
 		dal.From(extractor.GetRawDataTable()),
 		dal.Where("params = ?", extractor.GetRawDataParams()),
 		dal.Where("created_at < ?", extractor.GetUntil()),
+		dal.Orderby("id"),
 	}
 	if since := extractor.GetSince(); extractor.IsIncremental() && since != nil {
 		clauses = append(clauses, dal.Where("created_at >= ?", since))
 	}
-	var rows []*api.RawData
-	if err := db.All(&rows, clauses...); err != nil {
+	cursor, err := db.Cursor(clauses...)
+	if err != nil {
 		return nil, err
 	}
-	firstPages := map[int]time.Time{}
-	for _, row := range rows {
-		u, err := url.Parse(row.Url)
-		if err != nil || u.Query().Get("page") != "" {
-			continue
+	defer cursor.Close()
+
+	started := map[int]time.Time{}
+	complete := map[int]diffstatCollection{}
+	for cursor.Next() {
+		row := &api.RawData{}
+		if err := db.Fetch(cursor, row); err != nil {
+			return nil, err
 		}
 		pull := &BitbucketInput{}
 		if err := json.Unmarshal(row.Input, pull); err != nil {
 			return nil, errors.Convert(err)
 		}
-		if row.CreatedAt.After(firstPages[pull.BitbucketId]) {
-			firstPages[pull.BitbucketId] = row.CreatedAt
+		entry := &ApiPrDiffstatEntry{}
+		if err := json.Unmarshal(row.Data, entry); err != nil {
+			return nil, errors.Convert(err)
+		}
+		if u, err := url.Parse(row.Url); err == nil && u.Query().Get("page") == "" {
+			started[pull.BitbucketId] = row.CreatedAt
+		}
+		if first, ok := started[pull.BitbucketId]; ok && entry.EndOfDiffstat {
+			complete[pull.BitbucketId] = diffstatCollection{first: first, last: row.CreatedAt}
+			delete(started, pull.BitbucketId)
 		}
 	}
-	return firstPages, nil
+	return complete, errors.Convert(cursor.Err())
 }
 
 func diffstatFilePath(entry *ApiPrDiffstatEntry) string {

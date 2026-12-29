@@ -133,12 +133,37 @@ func TestPrDiffstatNewestCollectionKeepsAllItsPages(t *testing.T) {
 	addRawDiffstatRow(t, dataflowTester, template, older, "", "src/A.php", 1, 1)
 	addRawDiffstatRow(t, dataflowTester, template, older, "", "src/Old.php", 5, 5)
 	addRawDiffstatRow(t, dataflowTester, template, older.Add(time.Second), "2", "src/B.php", 2, 2)
+	addRawDiffstatEnd(t, dataflowTester, template, older.Add(time.Second), "2")
 	addRawDiffstatRow(t, dataflowTester, template, newer, "", "src/A.php", 3, 3)
 	addRawDiffstatRow(t, dataflowTester, template, newer, "", "src/New.php", 6, 0)
 	addRawDiffstatRow(t, dataflowTester, template, newer.Add(time.Second), "2", "src/C.php", 4, 4)
+	addRawDiffstatEnd(t, dataflowTester, template, newer.Add(time.Second), "2")
 
 	dataflowTester.Subtask(tasks.ExtractApiPrDiffstatsMeta, taskData)
 	assert.Equal(t, map[string][2]int{"src/A.php": {3, 3}, "src/New.php": {6, 0}, "src/C.php": {4, 4}}, prFileLines(t, dataflowTester, 10))
+}
+
+// A collection that stopped between two pages is not the PR's file list: the last complete one stays.
+func TestPrDiffstatIgnoresACollectionThatStoppedBetweenPages(t *testing.T) {
+	var plugin impl.Bitbucket
+	dataflowTester := e2ehelper.NewDataFlowTester(t, "bitbucket", plugin)
+	taskData := prDiffstatTaskData()
+
+	dataflowTester.FlushTabler(&coremodels.SubtaskState{})
+	dataflowTester.ImportCsvIntoRawTable("./raw_tables/_raw_bitbucket_api_pull_request_diffstats.csv", rawPrDiffstatTable)
+	dataflowTester.FlushTabler(&models.BitbucketPrFile{})
+	template := &helper.RawData{}
+	require.NoError(t, dataflowTester.Db.Table(rawPrDiffstatTable).First(template, 3).Error) // a PR 10 row
+	require.NoError(t, dataflowTester.Db.Exec("DELETE FROM "+rawPrDiffstatTable+" WHERE id >= 3").Error)
+
+	complete := time.Now().Add(-time.Hour).Truncate(time.Second)
+	addRawDiffstatRow(t, dataflowTester, template, complete, "", "src/A.php", 1, 1)
+	addRawDiffstatRow(t, dataflowTester, template, complete.Add(time.Second), "2", "src/B.php", 2, 2)
+	addRawDiffstatEnd(t, dataflowTester, template, complete.Add(time.Second), "2")
+	addRawDiffstatRow(t, dataflowTester, template, complete.Add(time.Minute), "", "src/A.php", 9, 9)
+
+	dataflowTester.Subtask(tasks.ExtractApiPrDiffstatsMeta, taskData)
+	assert.Equal(t, map[string][2]int{"src/A.php": {1, 1}, "src/B.php": {2, 2}}, prFileLines(t, dataflowTester, 10))
 }
 
 // Re-transform on an instance where the diffstat collector never ran has no raw table to read.
@@ -152,10 +177,21 @@ func TestPrDiffstatExtractorWithoutRawTable(t *testing.T) {
 // addRawDiffstatRow saves one file of a diffstat response as the collector would, at the given time and page.
 func addRawDiffstatRow(t *testing.T, dataflowTester *e2ehelper.DataFlowTester, template *helper.RawData, at time.Time, page, path string, linesAdded, linesRemoved int) {
 	t.Helper()
-	data, err := json.Marshal(map[string]any{
+	addRawDiffstat(t, dataflowTester, template, at, page, map[string]any{
 		"lines_added": linesAdded, "lines_removed": linesRemoved, "status": "modified",
 		"old": map[string]any{"path": path}, "new": map[string]any{"path": path},
 	})
+}
+
+// addRawDiffstatEnd saves the row that the collector adds to the last page.
+func addRawDiffstatEnd(t *testing.T, dataflowTester *e2ehelper.DataFlowTester, template *helper.RawData, at time.Time, page string) {
+	t.Helper()
+	addRawDiffstat(t, dataflowTester, template, at, page, map[string]any{"end_of_diffstat": true})
+}
+
+func addRawDiffstat(t *testing.T, dataflowTester *e2ehelper.DataFlowTester, template *helper.RawData, at time.Time, page string, entry map[string]any) {
+	t.Helper()
+	data, err := json.Marshal(entry)
 	require.NoError(t, err)
 	u, err := url.Parse(template.Url)
 	require.NoError(t, err)
@@ -186,6 +222,7 @@ func appendRecollectedDiffstatRow(t *testing.T, dataflowTester *e2ehelper.DataFl
 	row.ID = maxId + 1
 	row.CreatedAt = time.Now()
 	require.NoError(t, dataflowTester.Db.Table(rawPrDiffstatTable).Create(row).Error)
+	addRawDiffstatEnd(t, dataflowTester, row, row.CreatedAt, "")
 }
 
 func prFileLines(t *testing.T, dataflowTester *e2ehelper.DataFlowTester, pullRequestId int) map[string][2]int {

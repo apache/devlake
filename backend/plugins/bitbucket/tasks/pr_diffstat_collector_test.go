@@ -34,7 +34,7 @@ type silentLogger struct{ log.Logger }
 func (silentLogger) Warn(error, string, ...interface{}) {}
 
 func diffstatResponse(status int, page string) *http.Response {
-	u := &url.URL{Path: "/2.0/repositories/a/b/diffstat/a/b:1%0D2", RawQuery: "pagelen=500"}
+	u := &url.URL{Path: "/2.0/repositories/a/b/diffstat/a/b:1%0D2", RawQuery: "pagelen=100"}
 	if page != "" {
 		u.RawQuery += "&page=" + page
 	}

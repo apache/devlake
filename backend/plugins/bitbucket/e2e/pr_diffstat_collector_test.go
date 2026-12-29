@@ -43,11 +43,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// An open PR of 501 files (two pages), a merged PR of one file, a merged PR whose diff Bitbucket cannot compute (555) and
+// An open PR of 201 files (three pages), a merged PR of one file, a merged PR whose diff Bitbucket cannot compute (555) and
 // a declined PR: the first two are collected and extracted, the third is skipped, the last is never requested.
 func TestPrDiffstatCollector(t *testing.T) {
 	const repo, open, merged, tooLarge, declined = "likyh/likyhphp", 1, 2, 3, 4
-	files := map[int]int{open: 501, merged: 1, declined: 1}
+	files := map[int]int{open: 201, merged: 1, declined: 1}
 
 	var plugin impl.Bitbucket
 	dataflowTester := e2ehelper.NewDataFlowTester(t, "bitbucket", plugin)
@@ -106,7 +106,7 @@ func TestPrDiffstatCollector(t *testing.T) {
 	require.Nil(t, tasks.CollectApiPrDiffstatsMeta.EntryPoint(ctx))
 	dataflowTester.Subtask(tasks.ExtractApiPrDiffstatsMeta, taskData)
 
-	for id, want := range map[int]int{open: 501, merged: 1, tooLarge: 0, declined: 0} {
+	for id, want := range map[int]int{open: 201, merged: 1, tooLarge: 0, declined: 0} {
 		got, err := dataflowTester.Dal.Count(dal.From(&models.BitbucketPrFile{}), dal.Where("pull_request_id = ?", id))
 		require.Nil(t, err)
 		assert.Equal(t, int64(want), got, "files of PR %d", id)
