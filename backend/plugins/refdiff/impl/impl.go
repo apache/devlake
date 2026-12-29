@@ -83,6 +83,8 @@ func (p RefDiff) PrepareTaskData(taskCtx plugin.TaskContext, options map[string]
 		return nil, err
 	}
 
+	scopeToRepo(&op)
+
 	db := taskCtx.GetDal()
 	tagsPattern := op.TagsPattern
 	tagsLimit := op.TagsLimit
@@ -100,6 +102,15 @@ func (p RefDiff) PrepareTaskData(taskCtx plugin.TaskContext, options map[string]
 	return &tasks.RefdiffTaskData{
 		Options: &op,
 	}, nil
+}
+
+// scopeToRepo keeps the task of one repository from becoming one of the whole project. The blueprint gives every task the
+// project name; with it, the subtasks skip the tags of the repository and calculate the deployments of the project before
+// its other repositories are collected.
+func scopeToRepo(op *models.RefdiffOptions) {
+	if op.RepoId != "" {
+		op.ProjectName = ""
+	}
 }
 
 // RootPkgPath information lost when compiled as plugin(.so)
