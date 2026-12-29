@@ -58,8 +58,21 @@ func CloneGitRepo(subTaskCtx plugin.SubTaskContext) errors.Error {
 	if err != nil {
 		return err
 	}
+	unchanged, err := repoCloner.Unchanged()
+	if err != nil {
+		_ = os.RemoveAll(localDir)
+		return err
+	}
+	// "Collect DiffLine" is off by default; when it is on it reads the whole repo, whether something changed or not
+	if unchanged && !isEnabled(subTaskCtx, collectDiffLineName) {
+		logger.Info("no branch or tag changed since the last run, nothing to collect")
+		_ = os.RemoveAll(localDir)
+		taskData.SkipAllSubtasks = true
+		return nil
+	}
 	err = repoCloner.CloneRepo()
 	if err != nil {
+		_ = os.RemoveAll(localDir)
 		if errors.Is(err, parser.ErrNoData) {
 			taskData.SkipAllSubtasks = true
 			return nil
@@ -75,10 +88,19 @@ func CloneGitRepo(subTaskCtx plugin.SubTaskContext) errors.Error {
 	}
 
 	// inject clean up callback to remove the cloned dir
-	cleanup := func() {
+	cleanup := func(stored parser.Stored) {
 		_ = os.RemoveAll(localDir)
-		_ = repoCloner.CloseRepo()
+		if (!stored.Commits && isEnabled(subTaskCtx, collectCommitsName)) ||
+			(!stored.Branches && isEnabled(subTaskCtx, collectBranchesName)) ||
+			(!stored.Tags && isEnabled(subTaskCtx, collectTagsName)) {
+			logger.Warn(nil, "not everything was stored, the next run reads the same commits again")
+			return
+		}
+		if err := repoCloner.CloseRepo(); err != nil {
+			logger.Error(err, "failed to save the state of the repo")
+		}
 	}
+	repoCollector.SetNewCommits(repoCloner.NewCommits)
 	if e := repoCollector.SetCleanUp(cleanup); e != nil {
 		return errors.Convert(e)
 	}
@@ -87,4 +109,9 @@ func CloneGitRepo(subTaskCtx plugin.SubTaskContext) errors.Error {
 	taskData.GitRepo = repoCollector
 	subTaskCtx.TaskContext().SetData(taskData)
 	return nil
+}
+
+func isEnabled(subTaskCtx plugin.SubTaskContext, subtask string) bool {
+	ctx, err := subTaskCtx.TaskContext().SubTaskContext(subtask)
+	return err == nil && ctx != nil
 }

@@ -15,3 +15,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 -->
 # Azure Devops Python Plugin
+
+The pull request stream reads all statuses using Azure DevOps'
+[`$skip` and `$top` parameters](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-requests/get-pull-requests?view=azure-devops-rest-7.0).
+Each pull request records the URL of the page it came from in `x_request_url`.

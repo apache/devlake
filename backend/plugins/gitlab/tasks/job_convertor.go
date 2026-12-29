@@ -43,6 +43,15 @@ var ConvertJobMeta = plugin.SubTaskMeta{
 	Dependencies:     []*plugin.SubTaskMeta{&ConvertPipelineCommitMeta},
 }
 
+// jobStatusRule maps GitLab job statuses to cicd_tasks.status. A canceled job
+// is finished, as it is for pipelines and deployments. A canceling job is
+// still running its after_script, so it counts as in progress.
+var jobStatusRule = &devops.StatusRule{
+	Done:       []string{StatusSuccess, StatusCompleted, StatusFailed, StatusCanceled},
+	InProgress: []string{StatusRunning, StatusWaitingForResource, StatusPreparing, StatusPending, StatusCanceling},
+	Default:    devops.STATUS_OTHER,
+}
+
 func ConvertJobs(subtaskCtx plugin.SubTaskContext) (err errors.Error) {
 	subtaskCommonArgs, data := CreateSubtaskCommonArgs(subtaskCtx, RAW_JOB_TABLE)
 	db := subtaskCtx.GetDal()
@@ -83,11 +92,7 @@ func ConvertJobs(subtaskCtx plugin.SubTaskContext) (err errors.Error) {
 					Failure: []string{StatusCanceled, StatusFailed},
 					Default: devops.RESULT_DEFAULT,
 				}, gitlabJob.Status),
-				Status: devops.GetStatus(&devops.StatusRule{
-					Done:       []string{StatusSuccess, StatusCompleted, StatusFailed},
-					InProgress: []string{StatusRunning, StatusWaitingForResource, StatusPreparing, StatusPending},
-					Default:    devops.STATUS_OTHER,
-				}, gitlabJob.Status),
+				Status:            devops.GetStatus(jobStatusRule, gitlabJob.Status),
 				OriginalStatus:    gitlabJob.Status,
 				DurationSec:       gitlabJob.Duration,
 				QueuedDurationSec: &gitlabJob.QueuedDuration,

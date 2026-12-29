@@ -33,7 +33,7 @@ type CursorUsageEvent struct {
 	UserEmail          string  `json:"userEmail" gorm:"type:varchar(255);index"`
 	Model              string  `json:"model" gorm:"type:varchar(255);index"`
 	Kind               string  `json:"kind" gorm:"type:varchar(100)"`
-	ConversationId     string  `json:"conversationId" gorm:"type:varchar(64);index"`
+	ConversationId     string  `json:"conversationId" gorm:"type:varchar(255);index"`
 	ChargedCents       float64 `json:"chargedCents"`
 	RequestsCosts      float64 `json:"requestsCosts"`
 	IsTokenBasedCall   bool    `json:"isTokenBasedCall"`
