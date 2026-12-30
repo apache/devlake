@@ -1,0 +1,4 @@
+connection_id,issue_id,label_name,_raw_data_params,_raw_data_table,_raw_data_id,_raw_data_remark
+1,1001,bug,"{""ConnectionId"":1,""Repo"":""demo"",""Owner"":""devlake-test""}",_raw_gitee_api_issues,1,
+1,1002,feature,"{""ConnectionId"":1,""Repo"":""demo"",""Owner"":""devlake-test""}",_raw_gitee_api_issues,2,
+2,1001,other-connection,"{""ConnectionId"":2,""Repo"":""demo"",""Owner"":""devlake-test""}",_raw_gitee_api_issues,1,

@@ -43,7 +43,8 @@ func ConvertIssueLabels(taskCtx plugin.SubTaskContext) errors.Error {
 
 	cursor, err := db.Cursor(
 		dal.From(&models.GiteeIssueLabel{}),
-		dal.Join(`left join _tool_gitee_issues on _tool_gitee_issues.gitee_id = _tool_gitee_issue_labels.issue_id`),
+		dal.Join(`left join _tool_gitee_issues on _tool_gitee_issues.gitee_id = _tool_gitee_issue_labels.issue_id
+			and _tool_gitee_issues.connection_id = _tool_gitee_issue_labels.connection_id`),
 		dal.Where("_tool_gitee_issues.repo_id = ? and _tool_gitee_issues.connection_id = ?", repoId, data.Options.ConnectionId),
 		dal.Orderby("issue_id ASC"),
 	)

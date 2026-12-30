@@ -25,6 +25,7 @@ import (
 	helper "github.com/apache/devlake/helpers/pluginhelper/api"
 	"github.com/apache/devlake/plugins/gitee/models"
 	"net/url"
+	"time"
 )
 
 const RAW_COMMENTS_TABLE = "gitee_issue_comments"
@@ -46,42 +47,12 @@ func CollectApiIssueComments(taskCtx plugin.SubTaskContext) errors.Error {
 	// user didn't specify a time range to sync, try load from database
 	// actually, for gitee pull, since doesn't make any sense, gitee pull api doesn't support it
 	if since == nil {
-		var latestUpdatedIssueComment models.GiteeIssueComment
-		err := db.All(
-			&latestUpdatedIssueComment,
-			dal.Join("left join _tool_gitee_issues on _tool_gitee_issues.gitee_id = _tool_gitee_issue_comments.issue_id"),
-			dal.Where(
-				"_tool_gitee_issues.repo_id = ? AND _tool_gitee_issues.connection_id = ?", data.Repo.GiteeId, data.Repo.ConnectionId,
-			),
-			dal.Orderby("gitee_updated_at DESC"),
-			dal.Limit(1),
-		)
+		latest, err := LatestCommentUpdatedAt(db, data.Repo.ConnectionId, data.Repo.GiteeId)
 		if err != nil {
-			return errors.Default.Wrap(err, "failed to get latest gitee issue record")
+			return err
 		}
-		var latestUpdatedPrComt models.GiteePullRequestComment
-		err = db.All(
-			&latestUpdatedPrComt,
-			dal.Join("left join _tool_gitee_pull_requests on _tool_gitee_pull_requests.gitee_id = _tool_gitee_pull_request_comments.pull_request_id"),
-			dal.Where("_tool_gitee_pull_requests.repo_id = ? AND _tool_gitee_pull_requests.connection_id = ?", data.Repo.GiteeId, data.Repo.ConnectionId),
-			dal.Orderby("gitee_updated_at DESC"),
-			dal.Limit(1),
-		)
-		if err != nil {
-			return errors.Default.Wrap(err, "failed to get latest gitee issue record")
-		}
-		if latestUpdatedIssueComment.GiteeId > 0 && latestUpdatedPrComt.GiteeId > 0 {
-			if latestUpdatedIssueComment.GiteeUpdatedAt.Before(latestUpdatedPrComt.GiteeUpdatedAt) {
-				since = &latestUpdatedPrComt.GiteeUpdatedAt
-			} else {
-				since = &latestUpdatedIssueComment.GiteeUpdatedAt
-			}
-			incremental = true
-		} else if latestUpdatedIssueComment.GiteeId > 0 {
-			since = &latestUpdatedIssueComment.GiteeUpdatedAt
-			incremental = true
-		} else if latestUpdatedPrComt.GiteeId > 0 {
-			since = &latestUpdatedPrComt.GiteeUpdatedAt
+		if latest != nil {
+			since = latest
 			incremental = true
 		}
 	}
@@ -114,4 +85,49 @@ func CollectApiIssueComments(taskCtx plugin.SubTaskContext) errors.Error {
 	}
 
 	return collector.Execute()
+}
+
+// LatestCommentUpdatedAt returns the update time of the newest issue or pull
+// request comment of a repo within one connection, or nil if it has none.
+// Comments are joined to their issue or pull request within the same
+// connection: another connection to the same repo stores the same issue and
+// pull request ids, and its newer comments must not move this connection's
+// incremental "since" past comments it has not collected yet.
+func LatestCommentUpdatedAt(db dal.Dal, connectionId uint64, repoId int) (*time.Time, errors.Error) {
+	var latestUpdatedIssueComment models.GiteeIssueComment
+	err := db.All(
+		&latestUpdatedIssueComment,
+		dal.Join("left join _tool_gitee_issues on _tool_gitee_issues.connection_id = _tool_gitee_issue_comments.connection_id AND _tool_gitee_issues.gitee_id = _tool_gitee_issue_comments.issue_id"),
+		dal.Where(
+			"_tool_gitee_issues.repo_id = ? AND _tool_gitee_issues.connection_id = ?", repoId, connectionId,
+		),
+		dal.Orderby("gitee_updated_at DESC"),
+		dal.Limit(1),
+	)
+	if err != nil {
+		return nil, errors.Default.Wrap(err, "failed to get latest gitee issue record")
+	}
+	var latestUpdatedPrComt models.GiteePullRequestComment
+	err = db.All(
+		&latestUpdatedPrComt,
+		dal.Join("left join _tool_gitee_pull_requests on _tool_gitee_pull_requests.connection_id = _tool_gitee_pull_request_comments.connection_id AND _tool_gitee_pull_requests.gitee_id = _tool_gitee_pull_request_comments.pull_request_id"),
+		dal.Where("_tool_gitee_pull_requests.repo_id = ? AND _tool_gitee_pull_requests.connection_id = ?", repoId, connectionId),
+		dal.Orderby("gitee_updated_at DESC"),
+		dal.Limit(1),
+	)
+	if err != nil {
+		return nil, errors.Default.Wrap(err, "failed to get latest gitee issue record")
+	}
+	switch {
+	case latestUpdatedIssueComment.GiteeId > 0 && latestUpdatedPrComt.GiteeId > 0:
+		if latestUpdatedIssueComment.GiteeUpdatedAt.Before(latestUpdatedPrComt.GiteeUpdatedAt) {
+			return &latestUpdatedPrComt.GiteeUpdatedAt, nil
+		}
+		return &latestUpdatedIssueComment.GiteeUpdatedAt, nil
+	case latestUpdatedIssueComment.GiteeId > 0:
+		return &latestUpdatedIssueComment.GiteeUpdatedAt, nil
+	case latestUpdatedPrComt.GiteeId > 0:
+		return &latestUpdatedPrComt.GiteeUpdatedAt, nil
+	}
+	return nil, nil
 }
