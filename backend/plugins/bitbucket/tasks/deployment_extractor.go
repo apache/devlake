@@ -99,6 +99,7 @@ func ExtractApiDeployments(taskCtx plugin.SubTaskContext) errors.Error {
 			bitbucketDeployment := &models.BitbucketDeployment{
 				ConnectionId:    data.Options.ConnectionId,
 				BitbucketId:     bitbucketApiDeployments.UUID,
+				RepoId:          data.Options.FullName,
 				PipelineId:      bitbucketApiDeployments.Release.Pipeline.UUID,
 				StepId:          bitbucketApiDeployments.Step.UUID,
 				Type:            bitbucketApiDeployments.Type,
