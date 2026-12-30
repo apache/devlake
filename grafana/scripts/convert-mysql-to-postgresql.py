@@ -68,6 +68,15 @@ def convert_sql_mysql_to_postgres(sql: str) -> str:
         # sqlglot treats ${var} as MySQL user variables → STRUCT(var)
         sql, placeholders = protect_grafana_variables(sql)
 
+        # INTERVAL (H + T + U) DAY -> INTERVAL 1 DAY * (`H` + `T` + `U`)
+        # sqlglot drops the expression in parentheses. The names are quoted
+        # because their aliases are, and PostgreSQL folds unquoted ones.
+        sql = re.sub(
+            r'\bINTERVAL\s*\(([A-Z](?:\s*\+\s*[A-Z])*)\)\s*(DAY|WEEK|MONTH|YEAR)\b',
+            lambda m: f"INTERVAL 1 {m.group(2)} * ({re.sub(r'([A-Z])', r'`\1`', m.group(1))})",
+            sql
+        )
+
         # Try sqlglot transpilation first
         converted = sqlglot.transpile(sql, read='mysql', write='postgres')[0]
 
