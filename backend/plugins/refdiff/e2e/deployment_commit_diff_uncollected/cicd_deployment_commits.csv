@@ -1,0 +1,4 @@
+id,result,started_date,cicd_deployment_id,cicd_scope_id,repo_url,environment,prev_success_deployment_commit_id,commit_sha,created_date
+1,SUCCESS,2023-04-10T06:51:47.000+00:00,pipeline1,github:GithubRepo:1:484251804,REPO111,PRODUCTION,,commit_sha2,2023-4-10 6:51:47
+2,SUCCESS,2023-04-11T06:51:47.000+00:00,pipeline2,github:GithubRepo:1:484251804,REPO111,PRODUCTION,1,commit_sha4,2023-4-11 6:51:47
+3,SUCCESS,2023-04-12T06:51:47.000+00:00,pipeline3,github:GithubRepo:1:484251804,REPO111,PRODUCTION,2,commit_sha2,2023-4-12 6:51:47

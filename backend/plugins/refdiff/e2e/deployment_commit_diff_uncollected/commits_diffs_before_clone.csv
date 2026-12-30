@@ -1,0 +1,3 @@
+new_commit_sha,old_commit_sha,commit_sha,sorting_index
+commit_sha2,,commit_sha2,1
+commit_sha2,,commit_sha1,2
