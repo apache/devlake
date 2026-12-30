@@ -80,6 +80,7 @@ func (p Bitbucket) GetTablesInfo() []dal.Tabler {
 		&models.BitbucketDeployment{},
 		&models.BitbucketPipelineStep{},
 		&models.BitbucketPrCommit{},
+		&models.BitbucketPrFile{},
 		&models.BitbucketPrReviewer{},
 		&models.BitbucketScopeConfig{},
 	}
@@ -103,6 +104,9 @@ func (p Bitbucket) SubTaskMetas() []plugin.SubTaskMeta {
 
 		tasks.CollectApiPrCommitsMeta,
 		tasks.ExtractApiPrCommitsMeta,
+
+		tasks.CollectApiPrDiffstatsMeta,
+		tasks.ExtractApiPrDiffstatsMeta,
 
 		tasks.CollectApiCommitsMeta,
 		tasks.ExtractApiCommitsMeta,
