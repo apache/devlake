@@ -60,6 +60,7 @@
     },
     {
       "datasource": {"type": "mysql", "uid": "devlake-mysql-api"},
+      "description": "Average number of days until the first comment on the issues created last month. Comments by bot accounts are not answers. Issues without an answer are left out.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -117,7 +118,7 @@
           "metricColumn": "none",
           "queryType": "randomWalk",
           "rawQuery": true,
-          "rawSql": "with issue_comment_list as(\n  select\n    i.id as issue_id,\n    i.url,\n    i.title,\n    i.created_date as issue_created_date,\n    ic.id as comment_id,\n    ic.created_date as comment_date,\n    ic.body,\n    case when ic.id is not null then rank() over (partition by i.id order by ic.created_date asc) else null end as comment_rank\n  from\n    issues i\n    join board_issues bi on i.id = bi.issue_id\n    join boards b on bi.board_id = b.id\n    left join issue_comments ic on i.id = ic.issue_id\n  where\n    date(i.created_date) BETWEEN\n      curdate() - INTERVAL DAYOFMONTH(curdate())-1 DAY - INTERVAL 1 month and\n      curdate() - INTERVAL DAYOFMONTH(curdate()) DAY\n    and b.id in (${repo_id})\n)\n\nselect\n  avg((TIMESTAMPDIFF(MINUTE, issue_created_date,comment_date))/1440)\nfrom issue_comment_list\nwhere comment_rank = 1",
+          "rawSql": "with issue_comment_list as(\n  select\n    i.id as issue_id,\n    i.url,\n    i.title,\n    i.created_date as issue_created_date,\n    ic.id as comment_id,\n    ic.created_date as comment_date,\n    ic.body,\n    case when ic.id is not null then rank() over (partition by i.id order by ic.created_date asc) else null end as comment_rank\n  from\n    issues i\n    join board_issues bi on i.id = bi.issue_id\n    join boards b on bi.board_id = b.id\n    left join issue_comments ic on i.id = ic.issue_id\n    left join accounts a on ic.account_id = a.id\n  where\n    date(i.created_date) BETWEEN\n      curdate() - INTERVAL DAYOFMONTH(curdate())-1 DAY - INTERVAL 1 month and\n      curdate() - INTERVAL DAYOFMONTH(curdate()) DAY\n    and b.id in (${repo_id})\n    and coalesce(a.is_bot, false) = false\n)\n\nselect\n  avg((TIMESTAMPDIFF(MINUTE, issue_created_date,comment_date))/1440)\nfrom issue_comment_list\nwhere comment_rank = 1",
           "refId": "A",
           "select": [
             [
@@ -230,7 +231,7 @@
     },
     {
       "datasource": {"type": "mysql", "uid": "devlake-mysql-api"},
-      "description": "Share of the issues created last month that got a first comment within the SLA. Issues answered later, or still unanswered after the SLA has passed, count as missed. Unanswered issues that are still within the SLA are left out.",
+      "description": "Share of the issues created last month that got a first comment within the SLA. Issues answered later, or still unanswered after the SLA has passed, count as missed. Unanswered issues that are still within the SLA are left out. Comments by bot accounts are not answers.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -286,7 +287,7 @@
           "metricColumn": "none",
           "queryType": "randomWalk",
           "rawQuery": true,
-          "rawSql": "with issue_first_comment as(\n  select\n    i.id as issue_id,\n    i.created_date as issue_created_date,\n    min(ic.created_date) as first_comment_date\n  from\n    issues i\n    join board_issues bi on i.id = bi.issue_id\n    join boards b on bi.board_id = b.id\n    left join issue_comments ic on i.id = ic.issue_id\n  where\n    date(i.created_date) BETWEEN\n      curdate() - INTERVAL DAYOFMONTH(curdate())-1 DAY - INTERVAL 1 month and\n      curdate() - INTERVAL DAYOFMONTH(curdate()) DAY\n    and b.id in (${repo_id})\n  group by i.id, i.created_date\n)\n\n-- An issue without a comment counts as missed once the SLA has passed. Until then it is left out.\nselect\n  100 * sum(case when TIMESTAMPDIFF(MINUTE, issue_created_date, first_comment_date)/60 < $iir_sla then 1 else 0 end) / count(*)\nfrom issue_first_comment\nwhere\n  first_comment_date is not null\n  or TIMESTAMPDIFF(MINUTE, issue_created_date, UTC_TIMESTAMP())/60 >= $iir_sla",
+          "rawSql": "with issue_first_comment as(\n  select\n    i.id as issue_id,\n    i.created_date as issue_created_date,\n    min(case when coalesce(a.is_bot, false) = false then ic.created_date end) as first_comment_date\n  from\n    issues i\n    join board_issues bi on i.id = bi.issue_id\n    join boards b on bi.board_id = b.id\n    left join issue_comments ic on i.id = ic.issue_id\n    left join accounts a on ic.account_id = a.id\n  where\n    date(i.created_date) BETWEEN\n      curdate() - INTERVAL DAYOFMONTH(curdate())-1 DAY - INTERVAL 1 month and\n      curdate() - INTERVAL DAYOFMONTH(curdate()) DAY\n    and b.id in (${repo_id})\n  group by i.id, i.created_date\n)\n\n-- A comment by a bot account is not an answer. An issue without an answer counts as missed once the SLA has passed. Until then it is left out.\nselect\n  100 * sum(case when TIMESTAMPDIFF(MINUTE, issue_created_date, first_comment_date)/60 < $iir_sla then 1 else 0 end) / count(*)\nfrom issue_first_comment\nwhere\n  first_comment_date is not null\n  or TIMESTAMPDIFF(MINUTE, issue_created_date, UTC_TIMESTAMP())/60 >= $iir_sla",
           "refId": "A",
           "select": [
             [
@@ -416,6 +417,7 @@
     },
     {
       "datasource": {"type": "mysql", "uid": "devlake-mysql-api"},
+      "description": "Average number of days until the first comment on the PRs created last month. Comments by bot accounts are not answers. PRs without an answer are left out.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -471,7 +473,7 @@
           "metricColumn": "none",
           "queryType": "randomWalk",
           "rawQuery": true,
-          "rawSql": "with pr_comment_list as(\n  select\n    pr.id as issue_id,\n    pr.url,\n    pr.title,\n    pr.created_date as pr_created_date,\n    prc.id as comment_id,\n    prc.created_date as comment_date,\n    prc.account_id,\n    case when prc.id is not null then rank() over (partition by pr.id order by prc.created_date asc) else null end as comment_rank\n  from\n    pull_requests pr\n    left join pull_request_comments prc on pr.id = prc.pull_request_id\n  where\n    date(pr.created_date) BETWEEN\n      curdate() - INTERVAL DAYOFMONTH(curdate())-1 DAY - INTERVAL 1 month and\n      curdate() - INTERVAL DAYOFMONTH(curdate()) DAY\n    and pr.base_repo_id in (${repo_id})\n)\n\nselect\n  avg((TIMESTAMPDIFF(MINUTE, pr_created_date, comment_date))/1440)\nfrom pr_comment_list\nwhere comment_rank = 1",
+          "rawSql": "with pr_comment_list as(\n  select\n    pr.id as issue_id,\n    pr.url,\n    pr.title,\n    pr.created_date as pr_created_date,\n    prc.id as comment_id,\n    prc.created_date as comment_date,\n    prc.account_id,\n    case when prc.id is not null then rank() over (partition by pr.id order by prc.created_date asc) else null end as comment_rank\n  from\n    pull_requests pr\n    left join pull_request_comments prc on pr.id = prc.pull_request_id\n    left join accounts a on prc.account_id = a.id\n  where\n    date(pr.created_date) BETWEEN\n      curdate() - INTERVAL DAYOFMONTH(curdate())-1 DAY - INTERVAL 1 month and\n      curdate() - INTERVAL DAYOFMONTH(curdate()) DAY\n    and pr.base_repo_id in (${repo_id})\n    and coalesce(a.is_bot, false) = false\n)\n\nselect\n  avg((TIMESTAMPDIFF(MINUTE, pr_created_date, comment_date))/1440)\nfrom pr_comment_list\nwhere comment_rank = 1",
           "refId": "A",
           "select": [
             [

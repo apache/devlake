@@ -14,7 +14,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Test the "Issue Response Rate within SLA [Last Month]" panel of the Contributor Experience dashboard.
+"""Test the "Issue Response Rate within SLA [Last Month]" panel of the Contributor Experience dashboard, and that
+comments by bots are not answers in this panel, "Time To Initial Issue Response" and "Time to Initial PR Review".
 
 usage: test-issue-response-rate.py DASHBOARD_DIR DATABASE_CLIENT...
   test-issue-response-rate.py grafana/dashboards/mysql mysql -h127.0.0.1 -uroot -padmin
@@ -58,8 +59,10 @@ def panel_sql(title, **variables):
         raise SystemExit(f'FAIL: {len(found)} panels are called "{title}"')
     sql = found[0]['targets'][0]['rawSql']
     for name, value in variables.items():
-        sql = sql.replace('${%s:csv}' % name, value).replace('${%s}' % name, f"'{value}'")
-        sql = sql.replace('${%s:singlequote}' % name, f"'{value}'").replace(f'${name}', value)
+        values = [value] if isinstance(value, str) else value
+        csv, quoted = ','.join(values), ','.join(f"'{v}'" for v in values)
+        sql = sql.replace('${%s:csv}' % name, csv).replace('${%s}' % name, quoted)
+        sql = sql.replace('${%s:singlequote}' % name, quoted).replace(f'${name}', csv)
     if '$' in sql:
         raise SystemExit(f'FAIL: "{title}" has a variable this test does not know:\n{sql}')
     return sql.rstrip().rstrip(';') + ';'
@@ -91,19 +94,46 @@ CLOCKS = [None, dt.datetime(2026, 12, 1, 6), dt.datetime(2026, 12, 31, 6), dt.da
 
 def main():
     title = 'Issue Response Rate within SLA [Last Month]'
+    issue_days, pr_days = 'Time To Initial Issue Response [Last Month]', 'Time to Initial PR Review  [Last Month]'
     sql = [f'create table boards(id {ID});', f'create table board_issues(board_id {ID}, issue_id {ID});',
            f'create table issues(id {ID}, url {ID}, title {ID}, created_date {TIME});',
-           f'create table issue_comments(id {ID}, issue_id {ID}, body {ID}, created_date {TIME});']
+           f'create table issue_comments(id {ID}, issue_id {ID}, body {ID}, account_id {ID}, created_date {TIME});',
+           f'create table pull_requests(id {ID}, url {ID}, title {ID}, base_repo_id {ID}, created_date {TIME});',
+           f'create table pull_request_comments(id {ID}, pull_request_id {ID}, account_id {ID}, created_date {TIME});',
+           f'create table accounts(id {ID} primary key, is_bot boolean default false);',
+           "insert into accounts values('person', false), ('bot', true), ('flag is NULL', null);"]
 
-    def issue(board, created, *comment_hours):
+    def issue(board, created, *comments):
+        """An issue and a PR with the same comments, each given as hours after creation or as (hours, account)."""
         name = f'issue{len(sql)}'
         sql.extend([f"insert into issues values('{name}', '', '', '{created}');",
-                    f"insert into board_issues values('{board}', '{name}');"])
-        for hours in comment_hours:
-            sql.append(f"insert into issue_comments values('comment{len(sql)}', '{name}', '', "
-                       f"'{created + dt.timedelta(hours=hours)}');")
+                    f"insert into board_issues values('{board}', '{name}');",
+                    f"insert into pull_requests values('{name}', '', '', '{board}', '{created}');"])
+        for comment in comments:
+            hours, account = comment if isinstance(comment, tuple) else (comment, 'person')
+            account, date = f"'{account}'" if account else 'null', created + dt.timedelta(hours=hours)
+            sql.extend([f"insert into issue_comments values('comment{len(sql)}', '{name}', '', {account}, '{date}');",
+                        f"insert into pull_request_comments values('comment{len(sql)}', '{name}', {account}, '{date}');"])
+        return name
 
-    cases = []
+    # Every case is one repo: its issues with their comments, the rate within 24 hours, and the average days until
+    # the first answer. Hours are 12 = 0.5 days, 36 = 1.5 days, 48 = 2 days, 240 = 10 days.
+    minute = 1 / 60
+    bot_cases = [
+        ('bot after a minute, person after 10 days', [[(minute, 'bot'), 240]], 0, 10),
+        ('bot and person in time', [[(minute, 'bot'), 12]], 100, 0.5),
+        ('person, then bot', [[12, (24, 'bot')]], 100, 0.5),
+        ('person only', [[12]], 100, 0.5),
+        ('bot only', [[(minute, 'bot')]], 0, 'NULL'),
+        ('no answer', [[]], 0, 'NULL'),
+        # The first item has no answer, so it is missed, but it must not lower the average to 1 day
+        ('one bot only, one person after 2 days', [[(minute, 'bot')], [48]], 0, 2),
+        ('account without a row', [[(12, 'unknown')]], 100, 0.5),
+        ('is_bot is NULL', [[(12, 'flag is NULL')]], 100, 0.5),
+        ('comment without an account', [[(12, None)]], 100, 0.5),
+        ('bot and person in the same second, person after 36 hours', [[(12, 'bot'), 12], [36]], 50, 1)]
+
+    cases, answer_cases = [], []
     for number, clock in enumerate(CLOCKS):
         today = clock or dt.datetime.fromisoformat(run('select current_date;')[0][0])
         this_month = today.replace(day=1, hour=0)
@@ -143,10 +173,36 @@ def main():
             for hour in (5, 6, 12):
                 issue(undecided, end.replace(hour=hour, minute=0, second=0))
             cases.append((clock, 'one issue still inside the SLA', undecided, '24', 33.33))
+            # 1 answered in time, 1 open for 25 hours, 1 open for 18 hours with a comment by a bot. That one is still
+            # inside the SLA and left out: 1 of 2.
+            board = f'undecided-bot{number}'
+            sql.append(f"insert into boards values('{board}');")
+            issue(board, end.replace(hour=4), 1)
+            issue(board, end.replace(hour=5, minute=0, second=0))
+            issue(board, end.replace(hour=12, minute=0, second=0), (minute, 'bot'))
+            cases.append((clock, 'bot answered, still inside the SLA', board, '24', 50))
+
+        for case, (name, issues, rate, days) in enumerate(bot_cases):
+            board = f'bot{number}-{case}'
+            sql.append(f"insert into boards values('{board}');")
+            for comments in issues:
+                issue(board, start.replace(day=10), *comments)
+            cases.append((clock, name, board, '24', rate))
+            answer_cases += [(issue_days, clock, name, board, days), (pr_days, clock, name, board, days)]
+
+        # One issue on two boards counts once: it is missed, the other one is answered in time.
+        board, second = f'two-boards{number}', f'second-board{number}'
+        sql.extend(f"insert into boards values('{name}');" for name in (board, second))
+        shared = issue(board, start.replace(day=10), (minute, 'bot'), 240)
+        sql.append(f"insert into board_issues values('{second}', '{shared}');")
+        issue(board, start.replace(day=11), 12)
+        cases.append((clock, 'one issue on two selected boards', [board, second], '24', 50))
     run('\n'.join(sql))
 
     for clock, case, board, sla, want in cases:
         check(title, f"{case}, {clock or 'today'}", run_at(clock, panel_sql(title, repo_id=board, iir_sla=sla)), [[want]])
+    for title, clock, case, board, want in answer_cases:
+        check(title, f"{case}, {clock or 'today'}", run_at(clock, panel_sql(title, repo_id=board)), [[want]])
 
 
 run(f"create {'schema' if PG else 'database'} {SCHEMA};", inside=False)

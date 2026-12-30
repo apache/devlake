@@ -92,7 +92,8 @@ CLOCKS = [None, dt.datetime(2026, 12, 1, 6), dt.datetime(2026, 12, 31, 6), dt.da
 def main():
     sql = [f'create table boards(id {ID});', f'create table board_issues(board_id {ID}, issue_id {ID});',
            f'create table issues(id {ID}, url {ID}, title {ID}, status {ID}, created_date {TIME}, lead_time_minutes bigint);',
-           f'create table issue_comments(id {ID}, issue_id {ID}, body {ID}, created_date {TIME});',
+           f'create table issue_comments(id {ID}, issue_id {ID}, body {ID}, account_id {ID}, created_date {TIME});',
+           f'create table accounts(id {ID} primary key, is_bot boolean);',
            f'create table pull_requests(id {ID}, url {ID}, title {ID}, status {ID}, base_repo_id {ID}, '
            f'created_date {TIME}, closed_date {TIME});',
            f'create table pull_request_comments(id {ID}, pull_request_id {ID}, account_id {ID}, created_date {TIME});']
@@ -114,7 +115,7 @@ def main():
             comment, review, close = (created + dt.timedelta(days=days) for days in (answered, reviewed, closed))
             sql += [f"insert into issues values('{name}', '', '', 'DONE', '{created}', {resolved * 1440});",
                     f"insert into board_issues values('repo{number}', '{name}');",
-                    f"insert into issue_comments values('{name}', '{name}', '', '{comment}');",
+                    f"insert into issue_comments values('{name}', '{name}', '', '', '{comment}');",
                     f"insert into pull_requests values('{name}', '', '', '{status}', 'repo{number}', '{created}', '{close}');",
                     f"insert into pull_request_comments values('{name}', '{name}', '', '{review}');"]
     run('\n'.join(sql))
