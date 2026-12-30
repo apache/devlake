@@ -40,7 +40,6 @@ var ConvertPullRequestAssigneesMeta = plugin.SubTaskMeta{
 	DependencyTables: []string{
 		models.GithubPrAssignee{}.TableName(),  // cursor
 		models.GithubPullRequest{}.TableName(), // id generator
-		code.PullRequest{}.TableName(),         // Convert Pull Requests removes the outdated assignees first
 		RAW_PULL_REQUEST_TABLE},
 	ProductTables: []string{code.PullRequestAssignee{}.TableName()},
 }
@@ -88,6 +87,51 @@ func ConvertPullRequestAssignees(taskCtx plugin.SubTaskContext) errors.Error {
 	if err != nil {
 		return err
 	}
+	if err := deleteOutdatedPrAssignees(db, data, prIdGen, converter); err != nil {
+		return err
+	}
 
 	return converter.Execute()
+}
+
+// deleteOutdatedPrAssignees removes the domain assignees that are about to be converted again,
+// so the ones a pull request lost do not stay behind.
+func deleteOutdatedPrAssignees(
+	db dal.Dal,
+	data *GithubTaskData,
+	prIdGen *didgen.DomainIdGenerator,
+	converter *api.StatefulDataConverter[models.GithubPrAssignee],
+) errors.Error {
+	if !converter.IsIncremental() {
+		// the params are the same for github and github_graphql, unlike the raw table
+		return db.Delete(&code.PullRequestAssignee{},
+			dal.Where("_raw_data_params = ? AND pull_request_id LIKE ?", converter.GetRawDataParams(), "github:GithubPullRequest:%"))
+	}
+	clauses := []dal.Clause{
+		dal.Select("github_id"),
+		dal.From(&models.GithubPullRequest{}),
+		dal.Where("repo_id = ? AND connection_id = ?", data.Options.GithubId, data.Options.ConnectionId),
+	}
+	if since := converter.GetSince(); since != nil {
+		clauses = append(clauses, dal.Where("updated_at >= ?", since))
+	}
+	// read the pull requests, not their assignees, so a pull request that lost all of them is cleaned too
+	cursor, err := db.Cursor(clauses...)
+	if err != nil {
+		return err
+	}
+	defer cursor.Close()
+	for cursor.Next() {
+		pr := &models.GithubPullRequest{}
+		if err := db.Fetch(cursor, pr); err != nil {
+			return err
+		}
+		if err := db.Delete(
+			&code.PullRequestAssignee{},
+			dal.Where("pull_request_id = ?", prIdGen.Generate(data.Options.ConnectionId, pr.GithubId)),
+		); err != nil {
+			return err
+		}
+	}
+	return nil
 }
