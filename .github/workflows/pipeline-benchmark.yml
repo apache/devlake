@@ -1,0 +1,86 @@
+#
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements.  See the NOTICE file distributed with
+# this work for additional information regarding copyright ownership.
+# The ASF licenses this file to You under the Apache License, Version 2.0
+# (the "License"); you may not use this file except in compliance with
+# the License.  You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+
+# Runs a Jira pipeline twice against a fake Jira server and fails when the second, mostly unchanged run is not much
+# faster than the first. See backend/test/e2e/benchmark/README.md.
+name: pipeline-benchmark
+on:
+  pull_request:
+    branches: [main, release-*]
+    paths:
+      - "backend/core/**"
+      - "backend/helpers/**"
+      - "backend/impls/**"
+      - "backend/server/services/**"
+      - "backend/plugins/jira/**"
+      - "backend/test/e2e/benchmark/**"
+      - "backend/go.mod"
+      - ".github/workflows/pipeline-benchmark.yml"
+  workflow_dispatch:
+    inputs:
+      issues:
+        description: Number of issues on the fake Jira board
+        default: "20000"
+jobs:
+  jira-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      db:
+        image: postgres:18.7
+        env:
+          POSTGRES_DB: lake
+          POSTGRES_USER: merico
+          POSTGRES_PASSWORD: merico
+    container: apache/devlake:lake-builder-v0.0.17
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+      - run: git config --global --add safe.directory $(pwd)
+      - name: Install Go 1.27.3
+        run: backend/scripts/install-go.sh
+      - name: Cache Go
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/go-build
+            ${{ env.GOPATH }}/pkg/mod
+          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-
+      - name: Benchmark
+        env:
+          E2E_DB_URL: postgres://merico:merico@db:5432/lake
+          TZ: UTC
+          DISABLED_REMOTE_PLUGINS: "true"
+          DEVLAKE_PIPELINE_BENCHMARK: "1"
+          BENCHMARK_JIRA_ISSUES: ${{ github.event.inputs.issues || '20000' }}
+        shell: bash
+        run: |
+          cd backend
+          go test -count=1 -timeout 40m -v -run TestJiraIncrementalPipeline ./test/e2e/benchmark/ 2>&1 | tee benchmark.log | grep -v '^\[GIN\]'
+          exit ${PIPESTATUS[0]}
+      - name: Summary
+        if: always()
+        run: |
+          cd backend
+          {
+            echo '```'
+            sed -n '/Jira board with/,/whole pipeline/p' benchmark.log | sed 's/^ *//'
+            grep -E 'jira_benchmark_test.go:[0-9]+: (second run|subtask)' benchmark.log | sed 's/^ *//' || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
