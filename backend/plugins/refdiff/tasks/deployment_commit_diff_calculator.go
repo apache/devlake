@@ -98,22 +98,33 @@ func CalculateDeploymentCommitsDiff(taskCtx plugin.SubTaskContext) errors.Error 
 			return errors.Convert(ctx.Err())
 		default:
 		}
-		lostSha, oldCount, newCount := graph.CalculateLostSha(pair.PrevCommitSha, pair.CommitSha)
-		for i, sha := range lostSha {
-			commitsDiff := &code.CommitsDiff{
-				NewCommitSha: pair.CommitSha,
-				OldCommitSha: pair.PrevCommitSha,
-				CommitSha:    sha,
-				SortingIndex: i + 1,
+		// A deployment without a previous successful one has no range to diff: its difference would be the whole
+		// history of the repository. Change lead time skips these deployments, so only mark them finished.
+		if pair.PrevCommitSha != "" {
+			lostSha, oldCount, newCount := graph.CalculateLostSha(pair.PrevCommitSha, pair.CommitSha)
+			for i, sha := range lostSha {
+				commitsDiff := &code.CommitsDiff{
+					NewCommitSha: pair.CommitSha,
+					OldCommitSha: pair.PrevCommitSha,
+					CommitSha:    sha,
+					SortingIndex: i + 1,
+				}
+				err = batch_save.Add(commitsDiff)
+				if err != nil {
+					return err
+				}
 			}
-			err = batch_save.Add(commitsDiff)
+			err = batch_save.Flush()
 			if err != nil {
 				return err
 			}
-		}
-		err = batch_save.Flush()
-		if err != nil {
-			return err
+			logger.Info(
+				"total %d commits of difference found between [new][%s] and [old][%s(total:%d)]",
+				newCount,
+				pair.CommitSha,
+				pair.PrevCommitSha,
+				oldCount,
+			)
 		}
 		// mark commits_diff were calculated, no need to do it again in the future
 		finishedCommitsDiff := &models.FinishedCommitsDiff{
@@ -124,14 +135,6 @@ func CalculateDeploymentCommitsDiff(taskCtx plugin.SubTaskContext) errors.Error 
 		if err != nil {
 			return err
 		}
-
-		logger.Info(
-			"total %d commits of difference found between [new][%s] and [old][%s(total:%d)]",
-			newCount,
-			pair.CommitSha,
-			pair.PrevCommitSha,
-			oldCount,
-		)
 		taskCtx.IncProgress(1)
 	}
 	return nil
