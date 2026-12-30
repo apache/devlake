@@ -98,6 +98,13 @@ func ExtractIssues(subtaskCtx plugin.SubTaskContext) errors.Error {
 				if err != nil {
 					return err
 				}
+				err = db.Delete(
+					&models.JiraSprintIssue{},
+					dal.Where("connection_id = ? AND issue_id = ?", data.Options.ConnectionId, apiIssue.ID),
+				)
+				if err != nil {
+					return err
+				}
 			}
 			return nil
 		},
