@@ -44,6 +44,16 @@ var ConvertDetailPipelineMeta = plugin.SubTaskMeta{
 	Dependencies:     []*plugin.SubTaskMeta{&ExtractApiPipelineDetailsMeta},
 }
 
+// pipelineStatusRule maps GitLab pipeline statuses to cicd_pipelines.status.
+// A canceling pipeline still has jobs running their after_script, and a
+// waiting_for_callback pipeline has a job waiting on an external service, so
+// both count as in progress.
+var pipelineStatusRule = &devops.StatusRule{
+	Done:       []string{StatusSuccess, StatusCompleted, StatusFailed, StatusCanceled},
+	InProgress: []string{StatusRunning, StatusWaitingForResource, StatusPending, StatusPreparing, StatusCanceling, StatusWaitingForCallback},
+	Default:    devops.STATUS_OTHER,
+}
+
 func ConvertDetailPipelines(subtaskCtx plugin.SubTaskContext) errors.Error {
 	subtaskCommonArgs, data := CreateSubtaskCommonArgs(subtaskCtx, RAW_PIPELINE_DETAILS_TABLE)
 
@@ -82,11 +92,7 @@ func ConvertDetailPipelines(subtaskCtx plugin.SubTaskContext) errors.Error {
 					Failure: []string{StatusFailed, StatusCanceled},
 					Default: devops.RESULT_DEFAULT,
 				}, gitlabPipeline.Status),
-				Status: devops.GetStatus(&devops.StatusRule{
-					Done:       []string{StatusSuccess, StatusCompleted, StatusFailed, StatusCanceled},
-					InProgress: []string{StatusRunning, StatusWaitingForResource, StatusPending, StatusPreparing},
-					Default:    devops.STATUS_OTHER,
-				}, gitlabPipeline.Status),
+				Status:         devops.GetStatus(pipelineStatusRule, gitlabPipeline.Status),
 				OriginalStatus: gitlabPipeline.Status,
 				TaskDatesInfo: devops.TaskDatesInfo{
 					CreatedDate:  createdAt,
