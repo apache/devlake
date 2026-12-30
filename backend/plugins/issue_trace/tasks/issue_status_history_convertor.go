@@ -62,6 +62,11 @@ func ConvertIssueStatusHistory(taskCtx plugin.SubTaskContext) errors.Error {
 	scopeIds := options.ScopeIds
 
 	db := taskCtx.GetDal()
+	run, err := beginHistoryRun(taskCtx, options, &models.IssueStatusHistory{})
+	if err != nil {
+		return err
+	}
+	now := run.now
 	inserter := helper.NewBatchSaveDivider(taskCtx, utils.BATCH_SIZE, "", "")
 	defer inserter.Close()
 	batchInserter, err := inserter.ForType(reflect.TypeOf(&models.IssueStatusHistory{}))
@@ -70,17 +75,27 @@ func ConvertIssueStatusHistory(taskCtx plugin.SubTaskContext) errors.Error {
 		return err
 	}
 
+	if run.since != nil {
+		logger.Info("refresh the current status of unchanged issues, board %s", scopeIds)
+		err = refreshOpenRows(taskCtx, run, "issue_status_history", batchInserter, func(row *models.IssueStatusHistory) {
+			row.EndDate = &now
+			row.StatusTimeMinutes = minutesBetween(row.StartDate, now)
+		})
+		if err != nil {
+			return err
+		}
+	}
+
 	// handle issues not appeared in change logs (hasn't changed)
 	logger.Info("get issues not appeared in change logs, board %s", scopeIds)
-	now := time.Now()
-	clauses := []dal.Clause{
+	clauses := append([]dal.Clause{
 		dal.Select("issues.id AS issue_id, issues.status, issues.original_status, issues.created_date," +
 			"board_issues.board_id as _raw_data_params, issues._raw_data_table as _raw_data_table, issues._raw_data_id as _raw_data_id"),
 		dal.From("issues"),
 		dal.Join("INNER JOIN board_issues ON board_issues.issue_id = issues.id"),
 		dal.Join("LEFT JOIN issue_changelogs ON issue_changelogs.issue_id=issues.id AND issue_changelogs.field_name='status'"),
 		dal.Where("board_issues.board_id in ? AND issue_changelogs.field_name IS NULL", scopeIds),
-	}
+	}, run.changedIssues()...)
 	statusFromIssueCursor, err := db.Cursor(clauses...)
 	if err != nil {
 		logger.Error(err, "Failed to query issue status")
@@ -100,10 +115,6 @@ func ConvertIssueStatusHistory(taskCtx plugin.SubTaskContext) errors.Error {
 				return nil, ctxErr
 			}
 			issue := inputRow.(*IssueStatusWithoutChangeLog)
-			var statusSeconds int64 = 0
-			if now.After(issue.CreatedDate) {
-				statusSeconds = now.Unix() - issue.CreatedDate.Unix()
-			}
 			err = batchInserter.Add(&models.IssueStatusHistory{
 				NoPKModel: common.NoPKModel{
 					RawDataOrigin: common.RawDataOrigin{
@@ -117,7 +128,7 @@ func ConvertIssueStatusHistory(taskCtx plugin.SubTaskContext) errors.Error {
 				OriginalStatus:    issue.OriginalStatus,
 				StartDate:         issue.CreatedDate,
 				EndDate:           &now,
-				StatusTimeMinutes: int32(statusSeconds / 60),
+				StatusTimeMinutes: minutesBetween(issue.CreatedDate, now),
 				IsFirstStatus:     true,
 			})
 			return nil, err
@@ -135,7 +146,7 @@ func ConvertIssueStatusHistory(taskCtx plugin.SubTaskContext) errors.Error {
 
 	// handle issues with changelogs
 	logger.Info("get issue status change log, board %s", scopeIds)
-	clauses = []dal.Clause{
+	clauses = append([]dal.Clause{
 		dal.Select("issue_changelogs.issue_id, issue_changelogs.created_date AS log_created_date, " +
 			"issue_changelogs.to_value, issue_changelogs.original_to_value, issue_changelogs.from_value, " +
 			"issue_changelogs.original_from_value, issues.created_date AS issue_created_date," +
@@ -145,7 +156,7 @@ func ConvertIssueStatusHistory(taskCtx plugin.SubTaskContext) errors.Error {
 		dal.Join("INNER JOIN board_issues ON board_issues.issue_id = issue_changelogs.issue_id"),
 		dal.Where("board_issues.board_id in ? AND issue_changelogs.field_name = 'status'", scopeIds),
 		dal.Orderby("issue_changelogs.issue_id ASC, issue_changelogs.created_date ASC"),
-	}
+	}, run.changedIssues()...)
 	statusFromChangelogCursor, err := db.Cursor(clauses...)
 	if err != nil {
 		logger.Error(err, "Failed to query status changelogs")
@@ -155,6 +166,17 @@ func ConvertIssueStatusHistory(taskCtx plugin.SubTaskContext) errors.Error {
 
 	var currentIssue string
 	var currentLogs = make([]*StatusChangeLogResult, 0)
+	addHistory := func() errors.Error {
+		for _, r := range buildStatusHistoryRecords(currentLogs, now) {
+			if r.EndDate != nil {
+				r.StatusTimeMinutes = minutesBetween(r.StartDate, *r.EndDate)
+			}
+			if err := batchInserter.Add(r); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 
 	statusFromChangelogConvertor, err := helper.NewDataConverter(helper.DataConverterArgs{
 		RawDataSubTaskArgs: helper.RawDataSubTaskArgs{
@@ -170,21 +192,8 @@ func ConvertIssueStatusHistory(taskCtx plugin.SubTaskContext) errors.Error {
 			}
 			logRow := inputRow.(*StatusChangeLogResult)
 			if logRow.IssueId != currentIssue { // reach new issue section
-				if len(currentLogs) > 0 {
-					historyRows := buildStatusHistoryRecords(currentLogs)
-					for _, r := range historyRows {
-						if r.EndDate != nil {
-							var seconds int64 = 0
-							if r.EndDate.After(r.StartDate) {
-								seconds = r.EndDate.Unix() - r.StartDate.Unix()
-							}
-							r.StatusTimeMinutes = int32(seconds / 60)
-						}
-						err = batchInserter.Add(r)
-						if err != nil {
-							return nil, err
-						}
-					}
+				if err := addHistory(); err != nil {
+					return nil, err
 				}
 				currentIssue = logRow.IssueId
 				currentLogs = make([]*StatusChangeLogResult, 0)
@@ -202,28 +211,25 @@ func ConvertIssueStatusHistory(taskCtx plugin.SubTaskContext) errors.Error {
 		logger.Error(err, "Failed to execute statusFromChangelogConvertor")
 		return err
 	}
-
-	if len(currentLogs) > 0 {
-		historyRows := buildStatusHistoryRecords(currentLogs)
-		for _, r := range historyRows {
-			if r.EndDate != nil {
-				var seconds int64 = 0
-				if r.EndDate.After(r.StartDate) {
-					seconds = r.EndDate.Unix() - r.StartDate.Unix()
-				}
-				r.StatusTimeMinutes = int32(seconds / 60)
-			}
-			err = batchInserter.Add(r)
-			if err != nil {
-				return err
-			}
-		}
+	if err = addHistory(); err != nil {
+		return err
+	}
+	if err = inserter.Close(); err != nil {
+		return err
 	}
 	logger.Info("issues status history converted successfully")
-	return nil
+	return run.finish()
 }
 
-func buildStatusHistoryRecords(logs []*StatusChangeLogResult) []*models.IssueStatusHistory {
+// minutesBetween returns the whole minutes from start to end, 0 if end is not after start.
+func minutesBetween(start, end time.Time) int32 {
+	if !end.After(start) {
+		return 0
+	}
+	return int32((end.Unix() - start.Unix()) / 60)
+}
+
+func buildStatusHistoryRecords(logs []*StatusChangeLogResult, now time.Time) []*models.IssueStatusHistory {
 	if len(logs) == 0 {
 		return make([]*models.IssueStatusHistory, 0)
 	}
@@ -268,7 +274,6 @@ func buildStatusHistoryRecords(logs []*StatusChangeLogResult) []*models.IssueSta
 		})
 		result[lastResult].EndDate = &row.LogCreatedDate
 	}
-	now := time.Now()
 	result[len(result)-1].EndDate = &now
 	result[len(result)-1].IsCurrentStatus = true
 	return result
