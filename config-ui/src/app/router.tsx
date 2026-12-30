@@ -113,6 +113,11 @@ export const router = createBrowserRouter([
             element: <Pipelines />,
           },
           {
+            path: 'pipelines/:id',
+            element: <Pipeline />,
+          },
+          {
+            // kept so that existing bookmarks keep working
             path: 'pipeline/:id',
             element: <Pipeline />,
           },

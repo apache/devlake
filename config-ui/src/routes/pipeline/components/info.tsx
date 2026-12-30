@@ -21,8 +21,6 @@ import { StopOutlined, RedoOutlined } from '@ant-design/icons';
 import { Button } from 'antd';
 
 import API from '@/api';
-import { Loading } from '@/components';
-import { useAutoRefresh } from '@/hooks';
 import { IPipeline, IPipelineStatus } from '@/types';
 import { formatTime, operator } from '@/utils';
 
@@ -32,51 +30,35 @@ import { PipelineStatus } from './status';
 import { PipelineDuration } from './duration';
 
 interface Props {
-  id: ID;
+  pipeline: IPipeline;
+  // called after the pipeline was cancelled or re-run, to reload it
+  onChange?: () => void;
 }
 
-export const PipelineInfo = ({ id }: Props) => {
+export const PipelineInfo = ({ pipeline, onChange }: Props) => {
   const [operating, setOperating] = useState(false);
 
-  const { data } = useAutoRefresh<IPipeline>(() => API.pipeline.get(id), [], {
-    cancel: (data) => {
-      return !!(
-        data &&
-        [
-          IPipelineStatus.COMPLETED,
-          IPipelineStatus.PARTIAL,
-          IPipelineStatus.FAILED,
-          IPipelineStatus.CANCELLED,
-        ].includes(data.status)
-      );
-    },
-  });
-
   const handleCancel = async () => {
-    const [success] = await operator(() => API.pipeline.remove(id), {
+    const [success] = await operator(() => API.pipeline.remove(pipeline.id), {
       setOperating,
     });
 
     if (success) {
-      // setVersion((v) => v + 1);
+      onChange?.();
     }
   };
 
   const handleRerun = async () => {
-    const [success] = await operator(() => API.pipeline.rerun(id), {
+    const [success] = await operator(() => API.pipeline.rerun(pipeline.id), {
       setOperating,
     });
 
     if (success) {
-      // setVersion((v) => v + 1);
+      onChange?.();
     }
   };
 
-  if (!data) {
-    return <Loading />;
-  }
-
-  const { status, beganAt, finishedAt, stage, finishedTasks, totalTasks, message } = data;
+  const { status, beganAt, finishedAt, stage, finishedTasks, totalTasks, message } = pipeline;
 
   return (
     <S.Info>
@@ -109,7 +91,7 @@ export const PipelineInfo = ({ id }: Props) => {
         </li>
         <li>
           {[IPipelineStatus.ACTIVE, IPipelineStatus.RUNNING, IPipelineStatus.RERUN].includes(status) && (
-            <Button loading={operating} icon={<StopOutlined />} onClick={handleCancel} />
+            <Button aria-label="Cancel pipeline" loading={operating} icon={<StopOutlined />} onClick={handleCancel} />
           )}
           {totalTasks > 0 &&
             [
@@ -122,7 +104,7 @@ export const PipelineInfo = ({ id }: Props) => {
             )}
         </li>
       </ul>
-      {IPipelineStatus.FAILED === status && <p className="'message'">{message}</p>}
+      {IPipelineStatus.FAILED === status && <p className="message">{message}</p>}
     </S.Info>
   );
 };

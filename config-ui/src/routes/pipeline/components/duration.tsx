@@ -45,3 +45,23 @@ export const PipelineDuration = ({ status, beganAt, finishedAt }: Props) => {
 
   return <span>{dayjs(beganAt).from(finishedAt, true)}</span>;
 };
+
+// formatElapsed renders the time between two instants as e.g. "1h 02m 13s".
+// A missing end means "until now", for things that are still running.
+export const formatElapsed = (beganAt: string | null, finishedAt: string | null) => {
+  if (!beganAt) {
+    return '-';
+  }
+  const seconds = Math.max(0, Math.round(dayjs(finishedAt ?? undefined).diff(dayjs(beganAt)) / 1000));
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = seconds % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  if (h > 0) {
+    return `${h}h ${pad(m)}m ${pad(s)}s`;
+  }
+  if (m > 0) {
+    return `${m}m ${pad(s)}s`;
+  }
+  return `${s}s`;
+};

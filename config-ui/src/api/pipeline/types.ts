@@ -16,23 +16,31 @@
  *
  */
 
+export type SubtaskDetail = {
+  id: ID;
+  taskId: ID;
+  name: string;
+  number: number;
+  isCollector: boolean;
+  isFailed: boolean;
+  sequence: number;
+  beganAt: string | null;
+  finishedAt: string | null;
+  spentSeconds: number;
+  finishedRecords: number;
+  message?: string;
+};
+
 export type SubTasksRes = {
   completionRate: number;
   status: string;
   subtasks: Array<{
+    id: ID;
     plugin: string;
     options: {
       fullName: string;
     };
     status: string;
-    subtaskDetails: Array<{
-      isCollector: boolean;
-      isFailed: boolean;
-      sequence: number;
-      name: string;
-      beganAt: string;
-      finishedAt: string;
-      finishedRecords: number;
-    }>;
+    subtaskDetails: SubtaskDetail[] | null;
   }>;
 };

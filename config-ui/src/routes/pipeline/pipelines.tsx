@@ -15,7 +15,7 @@
  * limitations under the License.
  *
  */
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 
 import API from '@/api';
 import { PageHeader } from '@/components';
@@ -23,14 +23,35 @@ import { PATHS } from '@/config';
 import { useRefreshData } from '@/hooks';
 
 import { PipelineTable } from './components';
+import { isPipelineFinished } from './constant';
 
 export const Pipelines = () => {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
 
-  const { ready, data } = useRefreshData(() => API.pipeline.list({ page, pageSize }), [page, pageSize]);
+  const [version, setVersion] = useState(0);
+
+  const { ready, data: fresh } = useRefreshData(() => API.pipeline.list({ page, pageSize }), [page, pageSize, version]);
+
+  // useRefreshData drops its data while reloading; keep showing the previous page
+  // during a background refresh instead of flashing an empty table.
+  const last = useRef(fresh);
+  if (fresh) {
+    last.current = fresh;
+  }
+  const data = fresh ?? last.current;
 
   const [dataSource, total] = useMemo(() => [(data?.pipelines ?? []).map((it) => it), data?.count ?? 0], [data]);
+
+  // keep statuses and durations current while pipelines on this page are still running
+  const hasUnfinished = dataSource.some((it) => !isPipelineFinished(it.status));
+  useEffect(() => {
+    if (!hasUnfinished) {
+      return;
+    }
+    const timer = setTimeout(() => setVersion((v) => v + 1), 10000);
+    return () => clearTimeout(timer);
+  }, [hasUnfinished, version]);
 
   return (
     <PageHeader
@@ -40,8 +61,9 @@ export const Pipelines = () => {
       ]}
     >
       <PipelineTable
-        loading={!ready}
+        loading={!ready && !data}
         dataSource={dataSource}
+        onChange={() => setVersion((v) => v + 1)}
         pagination={{
           current: page,
           pageSize,

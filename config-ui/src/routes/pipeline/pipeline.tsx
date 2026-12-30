@@ -15,34 +15,47 @@
  * limitations under the License.
  *
  */
-import { useParams } from 'react-router-dom';
-import { Card } from 'antd';
+
+import { Link, useParams } from 'react-router-dom';
+import { Descriptions } from 'antd';
 
 import { PageHeader } from '@/components';
 import { PATHS } from '@/config';
 
-import { PipelineInfo, PipelineTasks } from './components';
+import { PipelineDetail } from './components';
 
 export const Pipeline = () => {
-  const { id } = useParams();
+  const { id } = useParams() as { id: string };
 
   return (
     <PageHeader
       breadcrumbs={[
         { name: 'Advanced', path: PATHS.BLUEPRINTS() },
         { name: 'Pipelines', path: PATHS.PIPELINES() },
-        {
-          name: id as string,
-          path: `/pipelines/${id}`,
-        },
+        { name: `Pipeline ${id}`, path: PATHS.PIPELINE(id) },
       ]}
     >
-      <Card>
-        <PipelineInfo id={id as string} />
-      </Card>
-      <Card>
-        <PipelineTasks id={id as string} />
-      </Card>
+      <PipelineDetail
+        id={id}
+        tasksTitle="Stages and tasks"
+        tasksExtra="Expand a task to see its subtasks"
+        header={(data) =>
+          data.blueprintId || data.projectName ? (
+            <Descriptions size="small" column={3}>
+              {data.blueprintId ? (
+                <Descriptions.Item label="Blueprint">
+                  <Link to={PATHS.BLUEPRINT(data.blueprintId)}>{data.name || data.blueprintId}</Link>
+                </Descriptions.Item>
+              ) : null}
+              {data.projectName ? (
+                <Descriptions.Item label="Project">
+                  <Link to={PATHS.PROJECT(data.projectName)}>{data.projectName}</Link>
+                </Descriptions.Item>
+              ) : null}
+            </Descriptions>
+          ) : null
+        }
+      />
     </PageHeader>
   );
 };

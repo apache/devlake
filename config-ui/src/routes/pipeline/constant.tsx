@@ -49,3 +49,27 @@ export const PipeLineStatusLabel = {
   [IPipelineStatus.FAILED]: 'Failed',
   [IPipelineStatus.CANCELLED]: 'Cancelled',
 };
+
+export const PipelineFinishedStatuses = [
+  IPipelineStatus.COMPLETED,
+  IPipelineStatus.PARTIAL,
+  IPipelineStatus.FAILED,
+  IPipelineStatus.CANCELLED,
+];
+
+export const isPipelineFinished = (status: IPipelineStatus) => PipelineFinishedStatuses.includes(status);
+
+// Statuses for which DELETE /pipelines/:id cancels the pipeline.
+export const isPipelineCancellable = (status: IPipelineStatus) =>
+  [
+    IPipelineStatus.CREATED,
+    IPipelineStatus.PENDING,
+    IPipelineStatus.ACTIVE,
+    IPipelineStatus.RUNNING,
+    IPipelineStatus.RERUN,
+  ].includes(status);
+
+// POST /pipelines/:id/rerun only re-runs tasks that did not complete, so a fully
+// successful pipeline has nothing to retry.
+export const isPipelineRetryable = (status: IPipelineStatus, totalTasks: number) =>
+  totalTasks > 0 && [IPipelineStatus.PARTIAL, IPipelineStatus.FAILED, IPipelineStatus.CANCELLED].includes(status);
