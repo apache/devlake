@@ -46,7 +46,7 @@ type JiraSprintIssue struct {
 	common.NoPKModel
 	ConnectionId     uint64 `gorm:"primaryKey"`
 	SprintId         uint64 `gorm:"primaryKey"`
-	IssueId          uint64 `gorm:"primaryKey"`
+	IssueId          uint64 `gorm:"primaryKey;index"`
 	ResolutionDate   *time.Time
 	IssueCreatedDate *time.Time
 }

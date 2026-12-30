@@ -20,10 +20,12 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
 	coremodels "github.com/apache/devlake/core/models"
+	"github.com/apache/devlake/core/models/domainlayer/ticket"
 	"github.com/apache/devlake/core/plugin"
 	"github.com/apache/devlake/core/runner"
 	"github.com/apache/devlake/helpers/e2ehelper"
@@ -34,6 +36,7 @@ import (
 	"github.com/apache/devlake/plugins/jira/tasks"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm/schema"
 )
 
 // TestWorklogExtractorIncremental checks that an incremental run of
@@ -139,6 +142,106 @@ func TestRemotelinkExtractorIncremental(t *testing.T) {
 	assert.Len(t, titles, len(all), "a config change must read all raw rows")
 	assert.Equal(t, "renamed link", titles[updatedLink], "the newest raw row must win")
 	assert.Equal(t, commits, countIssueCommits(t, dataflowTester), "every issue commit is extracted again")
+}
+
+// TestIssueExtractorIncrementalSprints checks that an incremental run replaces the sprints of a
+// re-collected issue: once Jira does not list a sprint for the issue anymore, the issue leaves it
+// in the tool layer and in the domain layer, and other issues keep their sprints.
+func TestIssueExtractorIncrementalSprints(t *testing.T) {
+	const rawTable = "_raw_jira_api_issues"
+	var jira impl.Jira
+	dataflowTester := e2ehelper.NewDataFlowTester(t, "jira", jira)
+	taskData := &tasks.JiraTaskData{
+		Options: &tasks.JiraOptions{ConnectionId: 2, BoardId: 8, ScopeConfig: &models.JiraScopeConfig{}},
+	}
+	beginJiraStatefulScenario(dataflowTester)
+	dataflowTester.FlushRawTable(rawTable)
+	for _, table := range []schema.Tabler{
+		&models.JiraIssue{},
+		&models.JiraBoardIssue{},
+		&models.JiraSprintIssue{},
+		&models.JiraIssueComment{},
+		&models.JiraIssueChangelogs{},
+		&models.JiraIssueChangelogItems{},
+		&models.JiraWorklog{},
+		&models.JiraAccount{},
+		&models.JiraIssueType{},
+		&models.JiraIssueLabel{},
+		&models.JiraIssueRelationship{},
+		&models.JiraIssueField{},
+		&ticket.SprintIssue{},
+	} {
+		dataflowTester.FlushTabler(table)
+	}
+	require.NoError(t, dataflowTester.Db.Create(&models.JiraIssueField{
+		ConnectionId: 2, BoardId: 8, ID: "customfield_10020", Name: "Sprint", SchemaCustom: "com.pyxis.greenhopper.jira:gh-sprint",
+	}).Error)
+	// collect stores a response of Jira in which the issue is in the given sprints
+	collect := func(issueId int, sprintIds ...int) {
+		sprints := make([]map[string]any, 0, len(sprintIds))
+		for _, id := range sprintIds {
+			sprints = append(sprints, map[string]any{"id": id, "name": fmt.Sprintf("Sprint %d", id)})
+		}
+		data, err := json.Marshal(map[string]any{
+			"id":  fmt.Sprint(issueId),
+			"key": fmt.Sprintf("EE-%d", issueId),
+			"fields": map[string]any{
+				"created":           "2026-01-01T00:00:00.000+0000",
+				"updated":           time.Now().Format("2006-01-02T15:04:05.000-0700"),
+				"customfield_10020": sprints,
+			},
+		})
+		require.NoError(t, err)
+		require.NoError(t, dataflowTester.Db.Table(rawTable).Create(&api.RawData{
+			Params: `{"ConnectionId":2,"BoardId":8}`, Data: data, Input: json.RawMessage(`{}`), CreatedAt: time.Now(),
+		}).Error)
+	}
+	run := func() {
+		runJiraSubtaskPreservingState(t, dataflowTester, tasks.ExtractIssuesMeta, taskData)
+		runJiraSubtaskPreservingState(t, dataflowTester, tasks.ConvertSprintIssuesMeta, taskData)
+	}
+
+	// first run: no previous state, so a full sync
+	collect(1, 10)
+	collect(2, 10)
+	collect(3, 10)
+	collect(4, 10)
+	// a row of another connection must never be touched
+	require.NoError(t, dataflowTester.Db.Create(&models.JiraSprintIssue{ConnectionId: 3, SprintId: 10, IssueId: 1}).Error)
+	run()
+	assert.Equal(t, []string{"2:1:10", "2:2:10", "2:3:10", "2:4:10", "3:1:10"}, toolSprintIssues(t, dataflowTester))
+
+	// incremental run: issue 1 was moved to sprint 11, issue 2 went back to the backlog, and issue 3
+	// was not finished in sprint 10 and continues in sprint 11. Issue 4 did not change.
+	collect(1, 11)
+	collect(2)
+	collect(3, 10, 11)
+	run()
+	assert.Equal(t, []string{"2:1:11", "2:3:10", "2:3:11", "2:4:10", "3:1:10"}, toolSprintIssues(t, dataflowTester))
+	var domainRows []ticket.SprintIssue
+	require.NoError(t, dataflowTester.Db.Order("issue_id, sprint_id").Find(&domainRows).Error)
+	domain := make([]string, 0, len(domainRows))
+	for _, row := range domainRows {
+		domain = append(domain, row.IssueId+" "+row.SprintId)
+	}
+	assert.Equal(t, []string{
+		"jira:JiraIssue:2:1 jira:JiraSprint:2:11",
+		"jira:JiraIssue:2:3 jira:JiraSprint:2:10",
+		"jira:JiraIssue:2:3 jira:JiraSprint:2:11",
+		"jira:JiraIssue:2:4 jira:JiraSprint:2:10",
+	}, domain)
+}
+
+// toolSprintIssues returns "<connection id>:<issue id>:<sprint id>" for every sprint membership, sorted.
+func toolSprintIssues(t *testing.T, dataflowTester *e2ehelper.DataFlowTester) []string {
+	t.Helper()
+	var rows []models.JiraSprintIssue
+	require.NoError(t, dataflowTester.Db.Order("connection_id, issue_id, sprint_id").Find(&rows).Error)
+	result := make([]string, 0, len(rows))
+	for _, row := range rows {
+		result = append(result, fmt.Sprintf("%d:%d:%d", row.ConnectionId, row.IssueId, row.SprintId))
+	}
+	return result
 }
 
 // beginJiraStatefulScenario removes stored states, so that the first extractor run is a full sync.
