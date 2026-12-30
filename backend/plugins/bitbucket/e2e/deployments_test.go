@@ -61,6 +61,7 @@ func TestDeloymentsDataFlow(t *testing.T) {
 			"environment_type",
 			"web_url",
 			"status",
+			"result",
 			"state_url",
 			"commit_sha",
 			"commit_url",
