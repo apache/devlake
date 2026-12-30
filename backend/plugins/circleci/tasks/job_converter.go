@@ -97,16 +97,24 @@ func convertJob(job *models.CircleciJob, data *CircleciTaskData) *devops.CICDTas
 			Default: devops.STATUS_OTHER,
 		}, job.Status),
 		OriginalStatus: job.Status,
-		Result: devops.GetResult(&devops.ResultRule{
-			Success: []string{"success"},
-			Failure: []string{"failed", "failing", "error"}, // not_run,canceled
-			Default: devops.RESULT_DEFAULT,
-		}, job.Status),
-		Type:        data.RegexEnricher.ReturnNameIfMatched(devops.DEPLOYMENT, job.Name),
-		Environment: data.RegexEnricher.ReturnNameIfOmittedOrMatched(devops.PRODUCTION, job.Name),
+		Result:         devops.GetResult(jobResultRule, job.Status),
+		Type:           data.RegexEnricher.ReturnNameIfMatched(devops.DEPLOYMENT, job.Name),
+		Environment:    data.RegexEnricher.ReturnNameIfOmittedOrMatched(devops.PRODUCTION, job.Name),
 	}
 	if task.DurationSec == 0 {
 		task.DurationSec = job.DurationSec
 	}
 	return task
+}
+
+// jobResultRule maps the job statuses of
+// https://circleci.com/docs/api/v2/index.html#operation/listWorkflowJobs
+// An infrastructure_fail, timedout, terminated-unknown or canceled job finished
+// without succeeding, so it is a failure; the GitHub and GitLab plugins map
+// canceled jobs to FAILURE as well. A not_run job never ran and, like an
+// unfinished job, keeps the default result.
+var jobResultRule = &devops.ResultRule{
+	Success: []string{"success"},
+	Failure: []string{"failed", "failing", "error", "infrastructure_fail", "timedout", "terminated-unknown", "canceled"},
+	Default: devops.RESULT_DEFAULT,
 }
