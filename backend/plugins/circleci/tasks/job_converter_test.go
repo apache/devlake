@@ -20,6 +20,7 @@ package tasks
 import (
 	"testing"
 
+	"github.com/apache/devlake/core/models/domainlayer/devops"
 	"github.com/apache/devlake/core/plugin"
 	"github.com/apache/devlake/helpers/pluginhelper/api"
 	"github.com/apache/devlake/plugins/circleci/models"
@@ -62,4 +63,33 @@ func TestConvertJobUsesProjectSlugForCicdScopeId(t *testing.T) {
 	// workflow converter's cicd_pipelines.cicd_scope_id
 	assert.Equal(t, getProjectIdGen().Generate(uint64(1), "github/coldgust/coldgust.github.io"), task.CicdScopeId)
 	assert.Equal(t, "circleci:CircleciProject:1:github/coldgust/coldgust.github.io", task.CicdScopeId)
+}
+
+// Jobs that end because the infrastructure failed, the job timed out, or it
+// was terminated for an unknown reason are DONE, so their result must be
+// FAILURE instead of empty; otherwise failure-rate metrics miss them (#9594).
+func TestConvertJobResultForTerminalFailureStatuses(t *testing.T) {
+	assert.NoError(t, plugin.RegisterPlugin("circleci", circleciMeta{}))
+
+	data := &CircleciTaskData{
+		Options: &CircleciOptions{
+			ConnectionId: 1,
+			ProjectSlug:  "github/coldgust/coldgust.github.io",
+		},
+		RegexEnricher: api.NewRegexEnricher(),
+	}
+	for _, status := range []string{"infrastructure_fail", "timedout", "terminated-unknown"} {
+		job := &models.CircleciJob{
+			ConnectionId: 1,
+			WorkflowId:   "6731159f-5275-4bfa-ba70-39d343d63814",
+			Id:           "ab8c3282-0e74-4a41-834e-152a71280bed",
+			ProjectSlug:  "github/coldgust/coldgust.github.io",
+			Name:         "build",
+			Status:       status,
+		}
+		task := convertJob(job, data)
+		assert.Equal(t, devops.STATUS_DONE, task.Status, status)
+		assert.Equal(t, devops.RESULT_FAILURE, task.Result, status)
+		assert.Equal(t, status, task.OriginalStatus)
+	}
 }
