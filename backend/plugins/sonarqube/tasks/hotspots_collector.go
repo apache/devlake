@@ -46,12 +46,7 @@ func CollectHotspots(taskCtx plugin.SubTaskContext) errors.Error {
 		Incremental:        false,
 		UrlTemplate:        "hotspots/search",
 		Query: func(reqData *helper.RequestData) (url.Values, errors.Error) {
-			query := url.Values{}
-			// no time range
-			query.Set("projectKey", data.Options.ProjectKey)
-			query.Set("p", fmt.Sprintf("%v", reqData.Pager.Page))
-			query.Set("ps", fmt.Sprintf("%v", reqData.Pager.Size))
-			return query, nil
+			return hotspotsQuery(data.IsCloud, data.Options.ProjectKey, reqData.Pager.Page, reqData.Pager.Size), nil
 		},
 		ResponseParser: func(res *http.Response) ([]json.RawMessage, errors.Error) {
 			var resData struct {
@@ -81,6 +76,23 @@ func CollectHotspots(taskCtx plugin.SubTaskContext) errors.Error {
 		return err
 	}
 	return collector.Execute()
+}
+
+// hotspotsQuery builds the api/hotspots/search query. SonarQube Server
+// renamed the projectKey parameter to project (deprecated since 10.2 and
+// removed in recent Server releases), while SonarCloud still uses
+// projectKey, so the parameter name depends on the connection type.
+func hotspotsQuery(isCloud bool, projectKey string, page int, size int) url.Values {
+	query := url.Values{}
+	// no time range
+	if isCloud {
+		query.Set("projectKey", projectKey)
+	} else {
+		query.Set("project", projectKey)
+	}
+	query.Set("p", fmt.Sprintf("%v", page))
+	query.Set("ps", fmt.Sprintf("%v", size))
+	return query
 }
 
 var CollectHotspotsMeta = plugin.SubTaskMeta{
