@@ -99,7 +99,9 @@ func convertJob(job *models.CircleciJob, data *CircleciTaskData) *devops.CICDTas
 		OriginalStatus: job.Status,
 		Result: devops.GetResult(&devops.ResultRule{
 			Success: []string{"success"},
-			Failure: []string{"failed", "failing", "error"}, // not_run,canceled
+			// not_run and canceled keep an empty result; the other terminal
+			// statuses above mean the job did not succeed
+			Failure: []string{"failed", "failing", "error", "infrastructure_fail", "timedout", "terminated-unknown"},
 			Default: devops.RESULT_DEFAULT,
 		}, job.Status),
 		Type:        data.RegexEnricher.ReturnNameIfMatched(devops.DEPLOYMENT, job.Name),
